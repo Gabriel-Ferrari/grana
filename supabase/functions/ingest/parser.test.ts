@@ -47,6 +47,16 @@ const cases: [string, ReturnType<typeof parse>][] = [
     ['Aproveite 10% de desconto no seu próximo Pix de R$ 10,00', null],
     ['Sua fatura fechou! Valor R$ 1.771,21', null],
     ['Seu código de segurança é 123456', null],
+    // aviso de boleto registrado (DDA) e lembrete de débito: ainda não saiu dinheiro
+    [
+        'Tem um boleto de R$1449,69, com vencimento para 02/01/27, de LELLO, registrado no seu nome. Voce pode pagar agora ou agendar o pagamento.',
+        null,
+    ],
+    [' O pagamento de R$ 248,96 para DEBITO RFB/* está programado pra amanhã. Lembre-se de deixar saldo suficiente em conta.', null],
+    [
+        'O pagamento de R$ 248,96 para DEBITO RFB/*, que estava programado, foi concluído.',
+        { kind: 'expense', amount: 24896, merchant: 'DEBITO RFB/*', date: '2026-10-31' },
+    ],
 ];
 
 test('data sem ano na virada: 31/12 numa notificação de 01/01 é do ano anterior', () => {
