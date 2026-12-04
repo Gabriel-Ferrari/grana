@@ -1,7 +1,7 @@
 // Rodar: node --test supabase/functions/pluggy/map.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mapCategory, reconcile, toRow, type PluggyTx } from './map.ts';
+import { billMoves, billTotals, mapCategory, reconcile, toRow, type PluggyTx } from './map.ts';
 
 const ctxCard = { user_id: 'u', account_id: null, card_id: 'card', paysCard: null, invoices: [] };
 const ctxAcc = {
@@ -133,4 +133,62 @@ test('categoria da Pluggy -> categoria do grana', () => {
     assert.equal(mapCategory('Groceries', 'expense', cats), 'c1');
     assert.equal(mapCategory('Salary', 'income', cats), 'c2');
     assert.equal(mapCategory('Unknown thing', 'expense', cats), null);
+});
+
+test('débito postado 3 dias depois junta; o de data mais perto ganha', () => {
+    const existing = [
+        { id: 'longe', amount: -14600, date: '2026-11-19', ext_id: null },
+        { id: 'perto', amount: -14600, date: '2026-11-20', ext_id: null },
+    ];
+    const { merges, inserts } = reconcile([{ ext_id: 'pluggy:v', amount: -14600, date: '2026-11-23' }], existing);
+    assert.deepEqual(merges, [{ id: 'perto', ext_id: 'pluggy:v' }]);
+    assert.equal(inserts.length, 0);
+});
+
+test('parcela futura: junta com a mesma parcela do grana mesmo com data de outro mês', () => {
+    const existing = [
+        { id: 'p1', amount: -53450, date: '2026-11-26', ext_id: 'pluggy:a1', installment: 1, installments: 2 },
+        { id: 'p2', amount: -53450, date: '2026-12-26', ext_id: null, installment: 2, installments: 2 },
+    ];
+    const row = { ext_id: 'pluggy:pending:a2', amount: -53450, date: '2026-11-28', installment: 2, installments: 2 };
+    assert.deepEqual(reconcile([row], existing).merges, [{ id: 'p2', ext_id: 'pluggy:pending:a2' }]);
+    // 1/2 do grana ainda sem ext_id: a 2/2 do banco (2 dias depois) não pode juntar com ela
+    const both = reconcile(
+        [row, { ext_id: 'pluggy:a1', amount: -53450, date: '2026-11-26', installment: 1, installments: 2 }],
+        [{ ...existing[0], ext_id: null }, existing[1]],
+    );
+    assert.deepEqual(both.merges, [
+        { id: 'p2', ext_id: 'pluggy:pending:a2' },
+        { id: 'p1', ext_id: 'pluggy:a1' },
+    ]);
+    // sem ser parcela, 28 dias não junta
+    assert.equal(reconcile([{ ...row, installment: null, installments: null }], existing).inserts.length, 1);
+});
+
+test('fatura pelo billId: as da beirada vão para a fatura da maioria; sem maioria não mexe', () => {
+    const r = (id: string, bill: string, invoice_date: string) => ({ id, bill, invoice_date });
+    const rows = [
+        r('a', 'B', '2026-12-05'),
+        r('b', 'B', '2026-12-05'),
+        r('c', 'B', '2027-01-05'), // compra do dia 24, banco fechou dia 25
+        r('d', 'C', '2027-01-05'),
+    ];
+    const { moves, invoiceOf } = billMoves(rows);
+    assert.deepEqual(moves, [{ id: 'c', invoice_date: '2026-12-05' }]);
+    assert.deepEqual([...invoiceOf], [['B', '2026-12-05'], ['C', '2027-01-05']]);
+    assert.deepEqual(billMoves([r('a', 'B', '2026-12-05'), r('b', 'B', '2027-01-05')]).moves, []);
+    // fatura já vencida: não reescreve o passado
+    assert.deepEqual(billMoves(rows, '2026-12-06').moves, []);
+});
+
+test('total da fatura do banco: compras − estornos, sem pagamentos', () => {
+    const m = (billId: string) => ({ billId });
+    const t = billTotals([
+        tx({ id: '1', amount: 4555.91, creditCardMetadata: m('B') }),
+        tx({ id: '2', amount: -99.9, type: 'CREDIT', description: 'MERCADOLIVRE*BSMIXCOMERCI', creditCardMetadata: m('B') }),
+        tx({ id: '3', amount: -1730.12, type: 'CREDIT', description: 'PAGTO ANTECIPADO PIX', creditCardMetadata: m('B') }),
+        tx({ id: '4', amount: -533.85, type: 'CREDIT', description: 'Pagamento recebido', creditCardMetadata: m('B') }),
+        tx({ id: '5', amount: 37.18, status: 'PENDING' }), // fatura aberta: sem billId
+    ]);
+    assert.deepEqual([...t], [['B', 445601]]);
 });

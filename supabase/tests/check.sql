@@ -78,6 +78,21 @@ begin
   values (u, 'pagou a mais', -21615, '2026-11-05', acc, card, '2026-11-05');
   insert into transactions (user_id, description, amount, date, card_id) values (u, 'compra dez', -5000, '2026-11-10', card);
   assert not exists (select 1 from push_reminders('2026-12-05') where tag = 'fatura-' || card), 'crédito cobre a fatura: sem aviso';
+
+  -- saldo previsto negativo nos próximos 7 dias (Pix agendado maior que o saldo)
+  insert into transactions (user_id, description, amount, date, account_id, paid)
+  values (u, 'Prestação', -400000, '2026-12-07', acc, false);
+  assert exists (select 1 from push_reminders('2026-12-04') where tag = 'negativo-' || acc
+                 and title = 'Saldo Bradesco fica negativo em 07/12' and body like 'Previsto -R$ 1.017,05.%'), 'avisa saldo negativo';
+  assert not exists (select 1 from push_reminders('2026-11-29') where tag = 'negativo-' || acc), 'fora dos 7 dias: sem aviso';
+
+  -- fatura diferente do total do banco, até vencer
+  insert into invoice_checks (card_id, invoice_date, user_id, bank_total) values (card, '2026-12-05', u, 5100);
+  assert exists (select 1 from push_reminders('2026-12-04') where tag = 'confere-' || card
+                 and body = 'Vence 05/12: grana R$ 50,00, banco R$ 51,00'), 'avisa fatura diferente';
+  assert not exists (select 1 from push_reminders('2026-12-06') where tag = 'confere-' || card), 'depois de vencer: sem aviso';
+  update invoice_checks set bank_total = 5050 where card_id = card;
+  assert not exists (select 1 from push_reminders('2026-12-04') where tag = 'confere-' || card), 'diferença de centavos: sem aviso';
 end $$;
 
 select 'OK' as check;

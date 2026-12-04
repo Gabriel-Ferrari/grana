@@ -17,7 +17,7 @@ export interface Parsed {
 }
 
 const IGNORE =
-    /(recusad|negad|nao autorizad|cancelad|bloquead|saldo disponivel|seu saldo|desconto|promoc|cashback|vem conferir|aproveite|rendimento|boas noticias|fatura (fechou|fechada|disponivel|vence|esta)|pagamento (da|de) fatura|fatura paga|limite (disponivel|aumentou|ajustado)|codigo|senha|token|agendad|caixinha|cofrinho)/i;
+    /(recusad|negad|nao autorizad|cancelad|bloquead|saldo disponivel|seu saldo|desconto|promoc|cashback|vem conferir|aproveite|rendimento|boas noticias|fatura (fechou|fechada|disponivel|vence|esta)|pagamento (da|de) fatura|fatura paga|limite (disponivel|aumentou|ajustado)|codigo|senha|token|agendad|caixinha|cofrinho|registrad[oa] no seu nome|programad[oa] (?:pra|para) amanha)/i;
 const INCOME = /(recebeu|recebid[oa]|recebimento|credito em conta|deposito|estorno|devolvemos|reembolso)/i;
 const EXPENSE = /(pix|transferencia|\bted\b|\bdoc\b|pagamento|pagou|enviou|enviad|saque|debito|boleto)/i;
 const CARD = /(compra|aprovad|cartao)/i;

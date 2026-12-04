@@ -31,8 +31,10 @@ que é gratuito para uso pessoal. Atualiza 1× por dia (a notificação do celul
 ## Como funciona
 - `supabase/functions/pluggy`: gera o token do widget (`connect-token`) e sincroniza (`sync`).
 - Lançamentos chegam com `source = 'openfinance'` e `ext_id = 'pluggy:<id>'` (não duplicam em nova sincronização).
-- **Sem duplicar com a notificação**: lançamento de mesmo valor com até 2 dias de diferença, na mesma
-  conta/cartão, é juntado (o da notificação ganha o `ext_id`).
+- **Sem duplicar com a notificação**: lançamento de mesmo valor com até 4 dias de diferença, na mesma
+  conta/cartão, é juntado (o da notificação ganha o `ext_id`). Parcela junta com a mesma parcela do grana (até 35 dias).
+- **Fatura como o banco fechou**: compras do mesmo `billId` da Pluggy vão para a fatura da maioria delas (o fechamento
+  do banco varia uns dias; o dia fixo do cartão erra as compras da beirada).
 - Pagamento de fatura na conta vira pagamento do cartão do mesmo banco (não conta como gasto em dobro);
   "pagamento recebido" no cartão é ignorado.
 - Categoria: a última usada com a mesma descrição; senão, a categoria da Pluggy traduzida.
