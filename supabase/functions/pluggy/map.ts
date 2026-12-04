@@ -9,7 +9,7 @@ export interface PluggyTx {
     status?: 'POSTED' | 'PENDING';
     category?: string | null;
     merchant?: { name?: string | null; businessName?: string | null } | null;
-    creditCardMetadata?: { installmentNumber?: number | null; totalInstallments?: number | null } | null;
+    creditCardMetadata?: { installmentNumber?: number | null; totalInstallments?: number | null; billId?: string | null } | null;
 }
 export interface Row {
     user_id: string;
@@ -111,12 +111,16 @@ export function toRow(
 }
 
 const r0 = (rows: { ext_id: string }[], ext: string) => rows.some((r) => r.ext_id === ext);
-/** Junta com lançamentos já existentes: mesmo valor, até 2 dias de diferença.
+const days = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+type Inst = { installment?: number | null; installments?: number | null };
+/** Junta com lançamentos já existentes: mesmo valor, até 4 dias de diferença (débito da sexta o banco lança na segunda);
+ *  o de data mais perto ganha. Parcela: mesma parcela/total até 35 dias (o banco data a parcela futura pelo lançamento,
+ *  o grana pelo mês da compra).
  *  - sem ext_id (notificação/manual): recebe o ext_id da Pluggy (merge)
  *  - importado do Organizze (ext_id 'org:…'): é o mesmo lançamento; não insere de novo e mantém o ext_id do import */
-export function reconcile<R extends { amount: number; date: string; ext_id: string }>(
+export function reconcile<R extends { amount: number; date: string; ext_id: string } & Inst>(
     rows: R[],
-    existing: { id: string; amount: number; date: string; ext_id: string | null }[],
+    existing: ({ id: string; amount: number; date: string; ext_id: string | null } & Inst)[],
 ) {
     const known = new Set(existing.map((e) => e.ext_id).filter(Boolean));
     // pendente já lançado também está "livre": quando o banco confirma (id novo), junta em vez de duplicar
@@ -130,7 +134,17 @@ export function reconcile<R extends { amount: number; date: string; ext_id: stri
     let skipped = 0;
     for (const r of rows) {
         if (known.has(r.ext_id)) continue; // já sincronizado antes
-        const i = free.findIndex((e) => e.amount === r.amount && Math.abs(Date.parse(e.date) - Date.parse(r.date)) <= 2 * 864e5);
+        const fits = (e: (typeof free)[number]) => {
+            if (e.amount !== r.amount) return false;
+            // os dois sabem a parcela: só junta a mesma (1/2 e 2/2 têm o mesmo valor e datas perto)
+            if (r.installments && e.installments)
+                return e.installments === r.installments && e.installment === r.installment && days(e.date, r.date) <= 35;
+            return days(e.date, r.date) <= 4;
+        };
+        let i = -1;
+        free.forEach((e, k) => {
+            if (fits(e) && (i < 0 || days(e.date, r.date) < days(free[i].date, r.date))) i = k;
+        });
         if (i < 0) {
             inserts.push(r);
             continue;
@@ -142,6 +156,23 @@ export function reconcile<R extends { amount: number; date: string; ext_id: stri
         free.splice(i, 1);
     }
     return { merges, inserts, skipped, confirmed };
+}
+
+/** Fatura como o banco fechou: compras do mesmo billId ficam na fatura da maioria delas no grana.
+ *  O fechamento do banco varia uns dias (Bradesco: dia 23 num mês, 25 no outro); o dia fixo do cartão erra as da beirada.
+ *  Sem maioria clara, não mexe. */
+export function billMoves(rows: { id: string; bill: string | null; invoice_date: string | null }[]) {
+    const byBill = new Map<string, typeof rows>();
+    for (const r of rows) if (r.bill && r.invoice_date) byBill.set(r.bill, [...(byBill.get(r.bill) ?? []), r]);
+    const moves: { id: string; invoice_date: string }[] = [];
+    for (const l of byBill.values()) {
+        const count = new Map<string, number>();
+        for (const r of l) count.set(r.invoice_date!, (count.get(r.invoice_date!) ?? 0) + 1);
+        const [top, n] = [...count].sort((a, b) => b[1] - a[1])[0];
+        if (n * 2 <= l.length) continue;
+        for (const r of l) if (r.invoice_date !== top) moves.push({ id: r.id, invoice_date: top });
+    }
+    return moves;
 }
 
 // Categorias da Pluggy (em inglês) -> nomes das categorias padrão do grana

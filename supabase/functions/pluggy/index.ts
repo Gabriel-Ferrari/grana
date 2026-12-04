@@ -3,7 +3,7 @@
 //   { action: 'sync', all?: true }   -> sincroniza contas e transações (all = todos os usuários; só service_role)
 // Segredos: PLUGGY_CLIENT_ID, PLUGGY_CLIENT_SECRET (supabase secrets set).
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { mapCategory, reconcile, toRow, type PluggyTx } from './map.ts';
+import { billMoves, mapCategory, reconcile, toRow, type PluggyTx } from './map.ts';
 
 const PLUGGY = 'https://api.pluggy.ai';
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -116,13 +116,14 @@ async function syncUser(user_id: string, key: string) {
                             prev?.category_id ?? mapCategory(r._pluggyCategory, r.amount > 0 ? 'income' : 'expense', cats ?? []);
                     }
 
-                    // reconcilia com o que já veio por notificação/manual (mesmo valor, ±2 dias, sem ext_id)
+                    // reconcilia com o que já veio por notificação/manual (mesmo valor, ±4 dias ou mesma parcela, sem ext_id)
                     const dates = rows.map((r) => r.date).sort();
-                    const lo = brDate(new Date(Date.parse(dates[0]) - 2 * 864e5).toISOString()),
-                        hi = brDate(new Date(Date.parse(dates.at(-1)!) + 2 * 864e5).toISOString());
+                    // cartão: +35 dias para achar a parcela futura que o grana já lançou no mês dela
+                    const lo = brDate(new Date(Date.parse(dates[0]) - 4 * 864e5).toISOString()),
+                        hi = brDate(new Date(Date.parse(dates.at(-1)!) + (m.card_id ? 35 : 4) * 864e5).toISOString());
                     let q = db
                         .from('transactions')
-                        .select('id, amount, date, ext_id')
+                        .select('id, amount, date, ext_id, installment, installments')
                         .eq('user_id', user_id)
                         .gte('date', lo)
                         .lte('date', hi);
@@ -132,10 +133,11 @@ async function syncUser(user_id: string, key: string) {
                     out.skipped += skipped;
                     // o banco confirmou: o que estava "a pagar" vira pago
                     if (confirmed.length) await db.from('transactions').update({ paid: true }).in('id', confirmed).eq('paid', false);
+                    // o banco lançou: o "a pagar" (ex.: Pix agendado) vira pago
                     for (const mg of merges) {
                         await db
                             .from('transactions')
-                            .update({ ext_id: mg.ext_id })
+                            .update({ ext_id: mg.ext_id, paid: true })
                             .eq('id', mg.id)
                             .or('ext_id.is.null,ext_id.like.pluggy:pending:*');
                     }
@@ -148,6 +150,24 @@ async function syncUser(user_id: string, key: string) {
                             .select('id');
                         if (error) throw new Error(error.message);
                         out.inserted += ins?.length ?? 0;
+                    }
+                }
+                // fatura como o banco fechou (billId): corrige as compras da beirada do fechamento
+                if (m.card_id) {
+                    const bill = new Map(
+                        txs.filter((t) => t.creditCardMetadata?.billId).map((t) => [`pluggy:${t.id}`, t.creditCardMetadata!.billId!]),
+                    );
+                    if (bill.size) {
+                        const { data: mine } = await db
+                            .from('transactions')
+                            .select('id, ext_id, invoice_date')
+                            .eq('card_id', m.card_id)
+                            .like('ext_id', 'pluggy:%')
+                            .gte('date', brDate(new Date(Date.parse(from) - 5 * 864e5).toISOString()));
+                        const moves = billMoves(
+                            (mine ?? []).map((r) => ({ id: r.id, invoice_date: r.invoice_date, bill: bill.get(r.ext_id) ?? null })),
+                        );
+                        for (const mv of moves) await db.from('transactions').update({ invoice_date: mv.invoice_date }).eq('id', mv.id);
                     }
                 }
                 // pendente que sumiu da Pluggy (cancelado, ou confirmado com outro valor): sai do cartão.
