@@ -160,19 +160,35 @@ export function reconcile<R extends { amount: number; date: string; ext_id: stri
 
 /** Fatura como o banco fechou: compras do mesmo billId ficam na fatura da maioria delas no grana.
  *  O fechamento do banco varia uns dias (Bradesco: dia 23 num mês, 25 no outro); o dia fixo do cartão erra as da beirada.
- *  Sem maioria clara, não mexe. */
-export function billMoves(rows: { id: string; bill: string | null; invoice_date: string | null }[]) {
+ *  Sem maioria clara, não mexe; fatura que já venceu (antes de minInvoice) também não. */
+export function billMoves(rows: { id: string; bill: string | null; invoice_date: string | null }[], minInvoice = '') {
     const byBill = new Map<string, typeof rows>();
     for (const r of rows) if (r.bill && r.invoice_date) byBill.set(r.bill, [...(byBill.get(r.bill) ?? []), r]);
     const moves: { id: string; invoice_date: string }[] = [];
-    for (const l of byBill.values()) {
+    /** billId -> fatura do grana */
+    const invoiceOf = new Map<string, string>();
+    for (const [bill, l] of byBill) {
         const count = new Map<string, number>();
         for (const r of l) count.set(r.invoice_date!, (count.get(r.invoice_date!) ?? 0) + 1);
         const [top, n] = [...count].sort((a, b) => b[1] - a[1])[0];
         if (n * 2 <= l.length) continue;
+        invoiceOf.set(bill, top);
+        if (top < minInvoice) continue;
         for (const r of l) if (r.invoice_date !== top) moves.push({ id: r.id, invoice_date: top });
     }
-    return moves;
+    return { moves, invoiceOf };
+}
+
+/** Total de cada fatura fechada como o banco cobra: compras − estornos, sem os pagamentos. Centavos, positivo = a pagar. */
+export function billTotals(txs: PluggyTx[]) {
+    const out = new Map<string, number>();
+    for (const t of txs) {
+        const bill = t.creditCardMetadata?.billId;
+        if (!bill || (t.type === 'CREDIT' && (FATURA.test(t.description) || CARD_PAY.test(t.description)))) continue;
+        const c = Math.round(Math.abs(t.amount) * 100);
+        out.set(bill, (out.get(bill) ?? 0) + (t.type === 'CREDIT' ? -c : c));
+    }
+    return out;
 }
 
 // Categorias da Pluggy (em inglês) -> nomes das categorias padrão do grana

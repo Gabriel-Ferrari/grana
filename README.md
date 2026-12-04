@@ -37,7 +37,8 @@ no Android e importação via **Open Finance** (MeuPluggy).
   tocar no gráfico mostra a categoria e o valor (a rosca mostra no centro); no desktop, clicar abre os lançamentos.
 - **Revisar**: fila dos lançamentos que chegaram sozinhos (notificação/Open Finance).
 - **Avisos no celular** (Web Push, 08:00): conta a pagar/receber do dia, fatura vencendo ou fechando, limite perto ou
-  estourado e, às segundas, o que ficou atrasado.
+  estourado e, às segundas, o que ficou atrasado; saldo previsto
+  negativo nos próximos 7 dias e fatura diferente do total que o banco cobra (Open Finance).
 - **Bancos conectados** (Open Finance via MeuPluggy): passo a passo ilustrado ao conectar e convite no momento certo
   (depois de um lançamento à mão ou de criar uma conta, no máximo a cada 14 dias).
 - Tema claro/escuro, ocultar valores, atalhos de teclado no desktop.

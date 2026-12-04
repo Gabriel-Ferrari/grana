@@ -188,7 +188,7 @@ export type TxDraft = Partial<Tx> & { kind?: TxKind };
                     </div>
                 }
 
-                <div class="tx-row"><span class="lbl">Data</span><g-date [(value)]="f.date" /></div>
+                <div class="tx-row"><span class="lbl">Data</span><g-date [value]="f.date" (valueChange)="setDate($event)" /></div>
 
                 @if (kind() !== 'transfer') {
                     @if (repeatable()) {
@@ -852,6 +852,12 @@ export class TxForm implements OnInit {
         } finally {
             this.busy.set(false);
         }
+    }
+
+    /** Data futura nasce "a pagar"/"a receber": o dinheiro ainda não saiu (o banco confirma na sincronização). Dá para trocar no polegar. */
+    setDate(v: string) {
+        if (v > today() && v !== this.f.date) this.f.paid = false;
+        this.f.date = v;
     }
 
     /** Abre um lançamento novo com os mesmos dados (data de hoje), como no Organizze. */

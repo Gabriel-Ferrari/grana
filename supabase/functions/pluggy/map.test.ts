@@ -1,7 +1,7 @@
 // Rodar: node --test supabase/functions/pluggy/map.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { billMoves, mapCategory, reconcile, toRow, type PluggyTx } from './map.ts';
+import { billMoves, billTotals, mapCategory, reconcile, toRow, type PluggyTx } from './map.ts';
 
 const ctxCard = { user_id: 'u', account_id: null, card_id: 'card', paysCard: null, invoices: [] };
 const ctxAcc = {
@@ -167,14 +167,28 @@ test('parcela futura: junta com a mesma parcela do grana mesmo com data de outro
 
 test('fatura pelo billId: as da beirada vão para a fatura da maioria; sem maioria não mexe', () => {
     const r = (id: string, bill: string, invoice_date: string) => ({ id, bill, invoice_date });
-    assert.deepEqual(
-        billMoves([
-            r('a', 'B', '2026-12-05'),
-            r('b', 'B', '2026-12-05'),
-            r('c', 'B', '2027-01-05'), // compra do dia 24, banco fechou dia 25
-            r('d', 'C', '2027-01-05'),
-        ]),
-        [{ id: 'c', invoice_date: '2026-12-05' }],
-    );
-    assert.deepEqual(billMoves([r('a', 'B', '2026-12-05'), r('b', 'B', '2027-01-05')]), []);
+    const rows = [
+        r('a', 'B', '2026-12-05'),
+        r('b', 'B', '2026-12-05'),
+        r('c', 'B', '2027-01-05'), // compra do dia 24, banco fechou dia 25
+        r('d', 'C', '2027-01-05'),
+    ];
+    const { moves, invoiceOf } = billMoves(rows);
+    assert.deepEqual(moves, [{ id: 'c', invoice_date: '2026-12-05' }]);
+    assert.deepEqual([...invoiceOf], [['B', '2026-12-05'], ['C', '2027-01-05']]);
+    assert.deepEqual(billMoves([r('a', 'B', '2026-12-05'), r('b', 'B', '2027-01-05')]).moves, []);
+    // fatura já vencida: não reescreve o passado
+    assert.deepEqual(billMoves(rows, '2026-12-06').moves, []);
+});
+
+test('total da fatura do banco: compras − estornos, sem pagamentos', () => {
+    const m = (billId: string) => ({ billId });
+    const t = billTotals([
+        tx({ id: '1', amount: 4555.91, creditCardMetadata: m('B') }),
+        tx({ id: '2', amount: -99.9, type: 'CREDIT', description: 'MERCADOLIVRE*BSMIXCOMERCI', creditCardMetadata: m('B') }),
+        tx({ id: '3', amount: -1730.12, type: 'CREDIT', description: 'PAGTO ANTECIPADO PIX', creditCardMetadata: m('B') }),
+        tx({ id: '4', amount: -533.85, type: 'CREDIT', description: 'Pagamento recebido', creditCardMetadata: m('B') }),
+        tx({ id: '5', amount: 37.18, status: 'PENDING' }), // fatura aberta: sem billId
+    ]);
+    assert.deepEqual([...t], [['B', 445601]]);
 });
