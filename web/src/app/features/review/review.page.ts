@@ -33,10 +33,11 @@ import { Icon } from '../../shared/ui/icon';
                         <!-- segurar (contextmenu no celular) seleciona, como em Lançamentos -->
                         <div
                             class="item click rev-item"
+                            animate.leave="out"
                             [class.sel]="sel().has(t.id)"
-                            (click)="sel().size ? toggleSel(t) : store.open(t)"
+                            (click)="sel().size ? toggleSel(t) : edit(t)"
                             (contextmenu)="$event.preventDefault(); toggleSel(t)"
-                            (keydown.enter)="store.open(t)"
+                            (keydown.enter)="edit(t)"
                             (keydown.space)="$event.preventDefault(); toggleSel(t)"
                             tabindex="0"
                         >
@@ -136,7 +137,7 @@ export class Review {
             .map((c) => ({ value: c.id, label: c.name, icon: catIcon(c), color: c.color, sub: !!c.parent_id }));
     groups = computed(() => {
         const m = new Map<string, Tx[]>();
-        for (const t of this.items()) m.set(t.date, [...(m.get(t.date) ?? []), t]);
+        for (const t of this.items()) if (this.store.alive(t)) m.set(t.date, [...(m.get(t.date) ?? []), t]);
         return [...m].map(([date, items]) => ({
             date,
             items,
@@ -152,8 +153,8 @@ export class Review {
         });
     }
 
+    /** recarrega sem esmaecer (loading só na primeira vez): depois de aprovar/salvar a lista já está certa na tela */
     async fetch() {
-        this.loading.set(true);
         this.items.set(
             (await must(sb.from('transactions').select('*').eq('reviewed', false).order('date', { ascending: false }).limit(500))) as Tx[],
         );
@@ -163,6 +164,11 @@ export class Review {
     setCat(t: Tx, category_id: string) {
         this.items.update((l) => l.map((x) => (x.id === t.id ? { ...x, category_id: category_id || null } : x)));
         return this.store.setCat(t, category_id);
+    }
+
+    /** salvar no formulário aprova (reviewed: true): sai da lista na hora, sem esperar a recarga */
+    edit(t: Tx) {
+        this.store.open(t, (id) => id && this.items.update((l) => l.filter((x) => x.id !== t.id)));
     }
 
     approve(t: Tx) {
@@ -198,8 +204,7 @@ export class Review {
     removeSel() {
         const rows = this.selRows();
         this.sel.set(this.empty);
-        this.items.update((l) => l.filter((x) => !rows.includes(x))); // otimista
-        return this.store.removeMany(rows);
+        return this.store.removeMany(rows); // some na hora (store.deleted)
     }
 
     private async approveMany(rows: Tx[]) {

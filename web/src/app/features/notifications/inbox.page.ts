@@ -34,7 +34,7 @@ interface Device {
             </div>
             <div class="list">
                 @for (n of pending(); track n.id) {
-                    <div class="item" style="align-items:flex-start">
+                    <div class="item" animate.leave="out" style="align-items:flex-start">
                         <g-bank [institution]="bankId(n.package)" fallback="notifications" />
                         <div class="grow">
                             <div class="sub">{{ bank(n.package) }} · {{ n.posted_at | date: 'dd/MM HH:mm' }}</div>
@@ -187,17 +187,28 @@ export class Inbox {
             },
             async (txId) => {
                 if (!txId) return;
+                this.drop(n);
                 await must(sb.from('notifications').update({ status: 'done', transaction_id: txId }).eq('id', n.id));
                 await this.store.load();
             },
         );
     }
 
+    /** sai da lista na hora (otimista); a gravação e a recarga vêm atrás */
+    private drop(n: Notif) {
+        this.pending.update((l) => l.filter((x) => x.id !== n.id));
+    }
+
     async setStatus(n: Notif, status: string) {
-        await must(sb.from('notifications').update({ status }).eq('id', n.id));
-        await this.store.load();
-        if (status === 'ignored')
+        if (status === 'ignored') {
+            this.drop(n);
             notify('Notificação ignorada', { action: { label: 'Desfazer', run: () => this.setStatus(n, 'pending') } });
+        }
+        try {
+            await must(sb.from('notifications').update({ status }).eq('id', n.id));
+        } finally {
+            await this.store.load(); // falhou: a recarga devolve o item à lista
+        }
     }
 
     async addDevice() {

@@ -812,7 +812,8 @@ export class TxForm implements OnInit {
                     }
                 }
             }
-            await this.store.load();
+            // fecha assim que gravou; o resto do app se atualiza por trás (esperar a recarga travava o Salvar)
+            void this.store.load();
             // anexo tirado (ou enviado e não salvo, como na transferência): sai do Storage se nenhum lançamento usa
             void this.store.dropUnusedFiles([...(d.attachments ?? []), ...this.uploaded]);
             this.uploaded = [];

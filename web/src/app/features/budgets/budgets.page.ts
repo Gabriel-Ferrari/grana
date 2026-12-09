@@ -190,8 +190,10 @@ export class Budgets {
         });
     }
 
+    private shown = '';
     async fetch(m: string) {
-        this.loading.set(true);
+        if (m !== this.shown) this.loading.set(true); // trocou de mês; recarga depois de uma alteração não esmaece
+        this.shown = m;
         const prev = addMonths(m, -1);
         const [b, r, pr] = await Promise.all([
             must(sb.from('budgets').select('category_id, amount')),

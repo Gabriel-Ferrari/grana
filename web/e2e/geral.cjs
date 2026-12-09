@@ -68,6 +68,7 @@ async function login(page, pass = PASSWORD) {
     ok('categoria trocada na fila', (await page.locator('.rev-item', { hasText: 'PADARIA TESTE' }).locator('.fchip').innerText()).includes('Alimentação'));
     await page.locator('.rev-item', { hasText: 'PADARIA TESTE' }).locator('.rev-ok').click();
     await page.waitForSelector('.toast >> text=aprovado');
+    await page.waitForTimeout(400); // o aviso sai na hora; o item ainda desliza para fora
     ok('aprovar tira da fila', (await page.locator('.rev-item').count()) === 1);
     await page.locator('.toast button', { hasText: 'Desfazer' }).click();
     await page.waitForTimeout(1200);

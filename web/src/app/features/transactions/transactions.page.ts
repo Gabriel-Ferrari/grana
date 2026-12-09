@@ -1,4 +1,4 @@
-import { Component, HostListener, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { AnimationCallbackEvent, Component, HostListener, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import {
@@ -151,6 +151,7 @@ type Inv = Invoice & { due: number; running_due: number };
                     @for (t of g.items; track t.id) {
                         <div
                             class="item click swipe-row"
+                            (animate.leave)="leave($event, t)"
                             [class.sel]="sel().has(t.id)"
                             [style.translate]="swipe().id === t.id ? swipe().dx + 'px 0' : null"
                             [attr.data-swipe]="swipe().id === t.id ? (swipe().dx > 0 ? 'right' : 'left') : null"
@@ -614,6 +615,14 @@ export class Transactions {
         this.cash.set(on);
         localStorage.setItem('grana.cash', on ? '1' : '0');
     }
+    /** excluído: desliza e fecha o espaço; trocar de mês ou filtro tira na hora (animar a lista toda saindo embolava) */
+    leave(e: AnimationCallbackEvent, t: Tx) {
+        const el = e.target as HTMLElement;
+        if (this.store.alive(t)) return e.animationComplete();
+        el.classList.add('out');
+        const done = () => e.animationComplete();
+        Promise.all(el.getAnimations().map((a) => a.finished)).then(done, done);
+    }
     open(t: Tx) {
         if (t.source === 'invoice') this.router.navigate(['/cartoes'], { queryParams: { c: t.card_id } });
         else this.store.open(t);
@@ -629,6 +638,7 @@ export class Transactions {
             : this.rows();
         return base.filter(
             (t) =>
+                this.store.alive(t) &&
                 (!q || t.description.toLowerCase().includes(q) || t.tags.some((g) => g.toLowerCase().includes(q))) &&
                 (!cat ||
                     (cat === 'none'

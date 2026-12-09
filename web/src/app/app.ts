@@ -256,7 +256,7 @@ const NAV = [
             }
 
             @if (store.form(); as f) {
-                <tx-form [draft]="f.draft" (closed)="closeForm($event)" />
+                <tx-form animate.leave="closing" [draft]="f.draft" (closed)="closeForm($event)" />
             }
             @if (store.recovery()) {
                 <div class="scrim"></div>
@@ -303,7 +303,7 @@ const NAV = [
                 <g-icon [name]="t.tone === 'error' ? 'error' : 'check_circle'" [fill]="true" />
                 <span>{{ t.text }}</span>
                 @if (t.action; as a) {
-                    <button (click)="a.run(); toast.set(null)">
+                    <button (click)="toast.set(null); a.run()">
                         @if (a.label === 'Desfazer') {
                             <g-icon name="undo" [size]="16" />
                         }
