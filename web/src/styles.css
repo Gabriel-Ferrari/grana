@@ -1781,6 +1781,44 @@ kbd {
     opacity: 0.55;
     transition: opacity 0.25s;
 }
+/* item que sai por ação (aprovar, excluir, ignorar): desliza, some e fecha o espaço, sem pulo na lista (animate.leave) */
+.out {
+    animation: out 0.22s var(--ease) forwards;
+    interpolate-size: allow-keywords; /* altura auto → 0 */
+    overflow: hidden;
+    pointer-events: none;
+}
+@keyframes out {
+    to {
+        opacity: 0;
+        transform: translateX(-28px);
+        height: 0;
+        min-height: 0;
+        padding-block: 0;
+        margin-block: 0;
+    }
+}
+/* formulário fechando: a folha desce (sai pela direita no computador) e o fundo clareia, sem segurar toques */
+tx-form.closing {
+    pointer-events: none;
+    animation: hold 0.2s; /* o Angular espera a animação do próprio tx-form para tirá-lo da tela */
+}
+tx-form.closing .scrim {
+    animation: fade 0.2s ease-in reverse forwards;
+}
+tx-form.closing .drawer {
+    animation: slide-in 0.2s ease-in reverse forwards;
+}
+@media (max-width: 860px) {
+    tx-form.closing .drawer {
+        animation-name: sheet-up;
+    }
+}
+@keyframes hold {
+    to {
+        visibility: visible;
+    }
+}
 @keyframes rise {
     from {
         opacity: 0;

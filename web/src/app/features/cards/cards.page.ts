@@ -312,12 +312,15 @@ export class Cards {
         );
     }
 
+    private shownInv = '';
     async fetchTxs(i: Inv | undefined) {
         if (!i) {
             this.payments.set([]);
             return this.txs.set([]);
         }
-        this.loadingTx.set(true);
+        const key = i.card_id + i.invoice_date;
+        if (key !== this.shownInv) this.loadingTx.set(true); // outra fatura; recarga depois de uma alteração não esmaece
+        this.shownInv = key;
         const [txs, pays] = await Promise.all([
             must(
                 sb

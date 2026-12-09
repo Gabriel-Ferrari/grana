@@ -291,6 +291,7 @@ function loadLayout(): HomeCard[] {
                                             @for (t of review().slice(0, 3); track t.id) {
                                                 <div
                                                     class="item click rev-item"
+                                                    animate.leave="out"
                                                     (click)="store.open(t)"
                                                     (keydown.enter)="store.open(t)"
                                                     tabindex="0"
@@ -346,7 +347,13 @@ function loadLayout(): HomeCard[] {
                                     </div>
                                     <div class="list">
                                         @for (t of bills(); track t.id) {
-                                            <div class="item click" (click)="store.open(t)" (keydown.enter)="store.open(t)" tabindex="0">
+                                            <div
+                                                class="item click"
+                                                animate.leave="out"
+                                                (click)="store.open(t)"
+                                                (keydown.enter)="store.open(t)"
+                                                tabindex="0"
+                                            >
                                                 <span class="cat-ico" [style.--cc]="store.catById().get(t.category_id ?? '')?.color"
                                                     ><span class="ms">{{ icon(t) }}</span></span
                                                 >

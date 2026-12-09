@@ -21,6 +21,19 @@ export class Store {
     form = signal<{ draft: TxDraft; done?: (id: string | null) => void } | null>(null);
     /** chegou pelo link de "esqueci minha senha": pedir senha nova */
     recovery = signal(false);
+    /** ids (e transfer_id) excluídos agora: as listas tiram na hora, sem esperar a rede; volta se falhar ou no Desfazer */
+    deleted = signal<ReadonlySet<string>>(new Set());
+    alive = (t: Pick<Tx, 'id'> & { transfer_id?: string | null }) => !this.deleted().has(t.id) && !this.deleted().has(t.transfer_id ?? '');
+    private hide(ids: string[], on: boolean) {
+        this.deleted.update((s) => {
+            const n = new Set(s);
+            for (const id of ids) {
+                if (on) n.add(id);
+                else n.delete(id);
+            }
+            return n;
+        });
+    }
 
     catById = computed(() => new Map(this.categories().map((c) => [c.id, c])));
     originName = computed(() => {
@@ -159,13 +172,15 @@ export class Store {
             if (scope === 'next') q = q.gte('date', t.date!);
             target = { column: 'id', value: (await must(q)).map((r) => r.id as string) };
         }
+        const gone = Array.isArray(target.value) ? target.value : [target.value];
+        this.hide(gone, true);
         void this.withUndo(scope === 'one' ? 'Lançamento excluído' : 'Lançamentos excluídos', target, () =>
             must(
                 Array.isArray(target.value)
                     ? sb.from('transactions').delete().in('id', target.value)
                     : sb.from('transactions').delete().eq(target.column, target.value),
             ),
-        );
+        ).catch(() => this.hide(gone, false));
         return true;
     }
 
@@ -173,43 +188,60 @@ export class Store {
     async removeMany(rows: Pick<Tx, 'id' | 'transfer_id'>[]) {
         const tids = [...new Set(rows.map((t) => t.transfer_id).filter((x): x is string => !!x))];
         let ids = rows.map((t) => t.id);
-        if (tids.length)
-            ids = [
-                ...new Set([
-                    ...ids,
-                    ...(await must(sb.from('transactions').select('id').in('transfer_id', tids))).map((r) => r.id as string),
-                ]),
-            ];
-        await this.withUndo(`${ids.length} ${ids.length > 1 ? 'excluídos' : 'excluído'}`, { column: 'id', value: ids }, () =>
-            must(sb.from('transactions').delete().in('id', ids)),
-        );
+        const gone = [...ids, ...tids];
+        this.hide(gone, true);
+        try {
+            if (tids.length)
+                ids = [
+                    ...new Set([
+                        ...ids,
+                        ...(await must(sb.from('transactions').select('id').in('transfer_id', tids))).map((r) => r.id as string),
+                    ]),
+                ];
+            await this.withUndo(`${ids.length} ${ids.length > 1 ? 'excluídos' : 'excluído'}`, { column: 'id', value: ids }, () =>
+                must(sb.from('transactions').delete().in('id', ids)),
+            );
+        } catch {
+            this.hide(gone, false); // o erro já apareceu (must)
+        }
     }
 
-    /** Alteração com "Desfazer": guarda as linhas antes, aplica, oferece restaurar. */
+    /** Alteração com "Desfazer": guarda as linhas antes, aplica, oferece restaurar. O aviso sai na hora (a tela já mudou,
+     *  otimista) e a rede corre atrás; se falhar, o erro substitui o aviso e recarrega para a tela voltar ao certo. */
     async withUndo(
         text: string,
         ids: { column: 'id' | 'transfer_id' | 'group_id'; value: string | string[]; fromDate?: string },
         apply: () => PromiseLike<unknown>,
     ) {
-        let q = sb.from('transactions').select('*');
-        q = Array.isArray(ids.value) ? q.in(ids.column, ids.value) : q.eq(ids.column, ids.value);
-        if (ids.fromDate) q = q.gte('date', ids.fromDate);
-        const before = await must(q);
-        await apply();
-        await this.load();
-        // anexos de lançamento excluído saem do Storage depois do Desfazer (desfez: voltam a ser usados e ficam)
-        // shortcut: fechar o app nesses 10 s deixa o arquivo órfão; limpar no servidor (cron) se isso pesar no 1 GB
-        const files = before.flatMap((r) => (r.attachments ?? []) as string[]);
-        if (files.length) setTimeout(() => void this.dropUnusedFiles(files), 10_000);
+        const work = (async () => {
+            let q = sb.from('transactions').select('*');
+            q = Array.isArray(ids.value) ? q.in(ids.column, ids.value) : q.eq(ids.column, ids.value);
+            if (ids.fromDate) q = q.gte('date', ids.fromDate);
+            const before = await must(q);
+            await apply();
+            return before;
+        })();
         notify(text, {
             action: {
                 label: 'Desfazer',
                 run: async () => {
+                    const before = await work.catch(() => null);
+                    if (!before) return;
+                    this.deleted.set(new Set()); // as linhas voltam com os mesmos ids
                     await must(sb.from('transactions').upsert(before));
                     await this.load();
                     notify('Desfeito');
                 },
             },
         });
+        const before = await work.catch((e) => {
+            void this.load();
+            throw e;
+        });
+        await this.load();
+        // anexos de lançamento excluído saem do Storage depois do Desfazer (desfez: voltam a ser usados e ficam)
+        // shortcut: fechar o app nesses 10 s deixa o arquivo órfão; limpar no servidor (cron) se isso pesar no 1 GB
+        const files = before.flatMap((r) => (r.attachments ?? []) as string[]);
+        if (files.length) setTimeout(() => void this.dropUnusedFiles(files), 10_000);
     }
 }
