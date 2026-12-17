@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { Store, Tx, addMonths, brl, catIcon, must, notify, offerPush, onBack, sb, today, suggestPrefs } from '../../core';
 import { invoiceDue } from '../cards/invoice';
 import { offerBank } from '../banks/pluggy';
+import { Example, suggestCategories } from './suggest';
 import { ChipOption, ChipSelect, DatePick, Keypad, Money } from '../../shared/ui/fields';
 import { Icon } from '../../shared/ui/icon';
 import { SheetDrag } from '../../shared/ui/sheet';
@@ -603,9 +604,9 @@ export class TxForm implements OnInit {
         if (k === 'transfer' && this.f.origin.startsWith('c:')) this.f.origin = this.accounts()[0] ? 'a:' + this.accounts()[0].id : '';
         if (this.f.category_id && this.store.catById().get(this.f.category_id)?.kind !== (k === 'income' ? 'income' : 'expense'))
             this.f.category_id = '';
+        void this.loadCatHints();
     }
 
-    /** Categorias pelo histórico: as mais usadas com a mesma descrição (até 3), como no YNAB. */
     /** descrições já usadas que contêm o texto digitado (janela e origem configuráveis em Ajustes) */
     descHints = signal<{ description: string; category_id: string | null }[]>([]);
     useDesc(h: { description: string; category_id: string | null }) {
@@ -646,30 +647,33 @@ export class TxForm implements OnInit {
         this.descHints.set([...seen.values()].sort((a, b) => b.n - a.n).slice(0, 5));
     }
 
+    /** shortcut: só os 1000 últimos com categoria (uma página da API); se faltar histórico antigo, levar a conta para o banco */
+    private history?: Promise<Example[]>;
+    private async loadCatHints() {
+        if (this.f.description.trim().length < 3 || this.f.category_id) return this.hints.set([]);
+        const history = await (this.history ??= Promise.resolve(
+            sb
+                .from('transactions')
+                .select('description, category_id')
+                .not('category_id', 'is', null)
+                .is('transfer_id', null)
+                .is('pays_card_id', null)
+                .lte('date', today())
+                .order('date', { ascending: false })
+                .limit(1000),
+        ).then(({ data }) => (data ?? []) as Example[]));
+        const cats = this.cats();
+        this.hints.set(
+            suggestCategories(this.f.description, history, cats).map((id) => ({ id, name: cats.find((c) => c.id === id)!.name })),
+        );
+    }
+
     suggestSoon() {
         clearTimeout(this.timer);
-        this.timer = setTimeout(async () => {
+        this.timer = setTimeout(() => {
             const desc = this.f.description.trim();
             void this.loadDescHints(desc);
-            if (desc.length < 3 || this.f.category_id) return this.hints.set([]);
-            const { data } = await sb
-                .from('transactions')
-                .select('category_id')
-                .ilike('description', desc.replace(/[%_\\]/g, '\\$&') + '%')
-                .not('category_id', 'is', null)
-                .order('date', { ascending: false })
-                .limit(40);
-            const k = this.kind() === 'income' ? 'income' : 'expense';
-            const count = new Map<string, number>();
-            for (const r of data ?? []) count.set(r.category_id, (count.get(r.category_id) ?? 0) + 1);
-            this.hints.set(
-                [...count]
-                    .sort((a, b) => b[1] - a[1])
-                    .map(([id]) => this.store.catById().get(id))
-                    .filter((c) => c && c.kind === k)
-                    .slice(0, 3)
-                    .map((c) => ({ id: c!.id, name: c!.name })),
-            );
+            void this.loadCatHints();
         }, 300);
     }
 
