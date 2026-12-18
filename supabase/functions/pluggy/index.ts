@@ -3,7 +3,7 @@
 //   { action: 'sync', all?: true }   -> sincroniza contas e transações (all = todos os usuários; só service_role)
 // Segredos: PLUGGY_CLIENT_ID, PLUGGY_CLIENT_SECRET (supabase secrets set).
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { billMoves, billTotals, mapCategory, reconcile, toRow, type PluggyTx } from './map.ts';
+import { billMoves, billTotals, mapCategory, orphanCutoff, reconcile, toRow, type PluggyTx } from './map.ts';
 
 const PLUGGY = 'https://api.pluggy.ai';
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -200,6 +200,22 @@ async function syncUser(user_id: string, key: string) {
                     if (live.length) stale = stale.not('ext_id', 'in', `(${live.join(',')})`);
                     const { error } = await stale;
                     if (error) throw new Error(error.message);
+                    // compra da notificação que o banco não lançou (Uber/99 cancelado): sai do cartão e da revisão.
+                    // Só a que ninguém aprovou e à vista (parcelada some só a 1ª linha). Depois do reconcile, que já juntou as que o banco lançou.
+                    const cut = orphanCutoff(txs, today);
+                    if (cut) {
+                        const { error: e2 } = await db
+                            .from('transactions')
+                            .delete()
+                            .eq('card_id', m.card_id)
+                            .eq('source', 'notification')
+                            .is('ext_id', null)
+                            .eq('reviewed', false)
+                            .is('installments', null)
+                            .gte('date', since)
+                            .lt('date', cut);
+                        if (e2) throw new Error(e2.message);
+                    }
                 }
             }
             await db.from('pluggy_items').update({ last_sync_at: new Date().toISOString(), error: null }).eq('id', it.id);

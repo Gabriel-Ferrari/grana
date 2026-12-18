@@ -1,7 +1,7 @@
 // Rodar: node --test supabase/functions/pluggy/map.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { billMoves, billTotals, mapCategory, reconcile, toRow, type PluggyTx } from './map.ts';
+import { billMoves, billTotals, mapCategory, orphanCutoff, reconcile, toRow, type PluggyTx } from './map.ts';
 
 const ctxCard = { user_id: 'u', account_id: null, card_id: 'card', paysCard: null, invoices: [] };
 const ctxAcc = {
@@ -191,4 +191,12 @@ test('total da fatura do banco: compras − estornos, sem pagamentos', () => {
         tx({ id: '5', amount: 37.18, status: 'PENDING' }), // fatura aberta: sem billId
     ]);
     assert.deepEqual([...t], [['B', 445601]]);
+});
+
+test('compra da notificação sem par no banco: apaga só com 3 dias e até o dado mais novo do banco', () => {
+    const at = (d: string) => tx({ date: `${d}T15:00:00.000Z` });
+    assert.equal(orphanCutoff([at('2026-12-10'), at('2026-12-17')], '2026-12-18'), '2026-12-15');
+    // banco parado desde 12/12: não sabe o que veio depois
+    assert.equal(orphanCutoff([at('2026-12-01'), at('2026-12-12')], '2026-12-18'), '2026-12-12');
+    assert.equal(orphanCutoff([], '2026-12-18'), null);
 });
