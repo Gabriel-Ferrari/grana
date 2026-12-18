@@ -191,6 +191,16 @@ export function billTotals(txs: PluggyTx[]) {
     return out;
 }
 
+/** Compra da notificação que o banco não lançou (corrida Uber/99 cancelada, ou cobrada com outro valor e já lançada à parte)
+ *  sai do cartão se for de antes desta data: 3 dias atrás (o banco ainda pode lançar), e só até onde o banco já mandou
+ *  compra (sem dado novo, não dá para saber). Se o banco lançar depois, entra pela sincronização. null = nada a apagar. */
+export function orphanCutoff(txs: PluggyTx[], today: string) {
+    const newest = txs.map((t) => brDate(t.date)).sort().at(-1);
+    if (!newest) return null;
+    const lag = new Date(Date.parse(today) - 3 * 864e5).toISOString().slice(0, 10);
+    return newest < lag ? newest : lag;
+}
+
 // Categorias da Pluggy (em inglês) -> nomes das categorias padrão do grana
 const CAT: [RegExp, string][] = [
     [/groceries|supermarket/i, 'Mercado'],
