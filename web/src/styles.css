@@ -2775,6 +2775,11 @@ details.guide code {
 .tx-val input,
 .tx-val select {
     flex: 1;
+    min-width: 0;
+}
+/* não aumenta a linha quando aparece; o ✕ fica alinhado com a borda do campo */
+.tx-val .btn.icon {
+    margin: -0.6rem -0.7rem -0.6rem 0;
 }
 .cat-ico.round {
     width: 38px;

@@ -150,8 +150,15 @@ const NEW_TX: Omit<Tx, 'id' | 'description' | 'amount' | 'date'> = {
                                         (ngModelChange)="suggestSoon()"
                                         required
                                         placeholder="Adicione a descrição"
+                                        aria-label="Descrição"
                                         autocomplete="off"
-                                /></span>
+                                    />
+                                    @if (f.description) {
+                                        <button type="button" class="btn ghost icon" (click)="clearDesc()" aria-label="Apagar texto">
+                                            <g-icon name="close" [size]="20" />
+                                        </button>
+                                    }
+                                </span>
                             </label>
                             @if (hints().length && !f.category_id) {
                                 <div class="suggest-row">
@@ -682,6 +689,12 @@ export class TxForm implements OnInit {
             this.f.category_id = h.category_id;
         this.descHints.set([]);
         this.hints.set([]);
+    }
+    clearDesc() {
+        this.f.description = '';
+        this.descHints.set([]);
+        this.hints.set([]);
+        this.desc()?.nativeElement.focus();
     }
     /** saiu da descrição (sem ser para a própria lista): fecha a lista */
     leaveDesc(e: FocusEvent) {
