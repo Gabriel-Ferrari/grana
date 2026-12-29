@@ -30,7 +30,7 @@ const ok = (n, c, x = '') => console.log(`${c ? '✅' : '❌'} ${n}${x ? ' — '
   ok('selecionar todos', (await page.locator('.sel-bar').innerText()).includes(`${n0} selecionados`), `${n0}`);
   await page.keyboard.press('Escape'); await page.waitForTimeout(250);
   // categoria em lote + desfazer (2 primeiros que são saídas)
-  const outs = page.locator('.panel .item:has(.amt.neg)');
+  const outs = page.locator('.panel .item:has(.amt:not(.pos))');
   const c0 = await outs.nth(0).locator('.sub').innerText(), c1 = await outs.nth(1).locator('.sub').innerText();
   await outs.nth(0).locator('.cat-ico').click(); await page.waitForTimeout(200); await outs.nth(1).locator('.cat-ico').click(); await page.waitForTimeout(200); await page.waitForTimeout(250);
   await page.locator('.sel-bar g-chip-select button').first().click(); await page.waitForTimeout(300);

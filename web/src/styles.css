@@ -887,6 +887,9 @@ input[type='color'] {
     align-items: center;
     gap: 0.3rem;
 }
+.item .sub.neg {
+    color: var(--out-text);
+}
 .item .sub .ms {
     font-size: 14px;
 }
@@ -985,6 +988,19 @@ input[type='color'] {
 }
 .paid-btn.on .ms {
     animation: pop 0.35s var(--ease);
+}
+/* pago é o normal: na lista o 👍 só aparece no que falta pagar. No computador volta ao passar o mouse ou com Tab;
+   no celular, deslize a linha ou abra o lançamento */
+.tx-list .paid-btn.on:not(:focus-visible) {
+    opacity: 0;
+}
+.tx-list .item:hover .paid-btn.on {
+    opacity: 1;
+}
+@media (hover: none) {
+    .tx-list .paid-btn.on {
+        display: none;
+    }
 }
 
 .empty-state {
@@ -1096,15 +1112,14 @@ input[type='color'] {
     font-size: 0.9rem;
 }
 .cc .cc-foot {
-    display: flex;
-    justify-content: space-between;
-    align-items: end;
-    font-size: 0.76rem;
+    font-size: 0.8rem;
     opacity: 0.95;
 }
 .cc .cc-foot b {
     display: block;
-    font-size: 1.05rem;
+    font-size: 1.45rem;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
 }
 .inv-strip {
     display: flex;
@@ -1117,31 +1132,24 @@ input[type='color'] {
 .inv-strip button {
     flex: none;
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
     gap: 0.15rem;
-    padding: 0.65rem 0.95rem;
-    border-radius: 14px;
+    min-height: 40px;
+    padding: 0 0.95rem;
+    border-radius: 999px;
     border: 1px solid var(--line);
     background: var(--surface);
     cursor: pointer;
-    font-size: 0.76rem;
+    font-size: 0.86rem;
+    font-weight: 650;
     color: var(--ink-2);
     transition: all 0.2s var(--ease);
     scroll-snap-align: start;
-}
-.inv-strip button b {
-    font-size: 0.92rem;
-    color: var(--ink);
-    font-variant-numeric: tabular-nums;
 }
 .inv-strip button.on {
     background: var(--ink);
     color: var(--paper);
     border-color: var(--ink);
-}
-.inv-strip button.on b {
-    color: var(--paper);
 }
 .status-dot {
     width: 7px;
@@ -1377,7 +1385,7 @@ svg .tick.strong {
 .rank .fill {
     display: block;
     height: 100%;
-    background: var(--out);
+    background: color-mix(in oklch, var(--ink-2) 55%, var(--surface));
     border-radius: 0 4px 4px 0;
     transform-origin: left;
     animation: grow-x 0.3s calc(var(--i, 0) * 20ms) var(--ease) both;
@@ -1397,6 +1405,9 @@ svg .tick.strong {
     align-items: center;
     gap: 1rem;
     font-size: 0.86rem;
+}
+.meter-head b {
+    white-space: nowrap;
 }
 .meter-head .label {
     font-weight: 700;
@@ -1462,13 +1473,95 @@ svg .tick.strong {
 .state[data-state='over'] {
     color: var(--danger);
 }
+/* o que não precisa da primeira olhada fica a um toque; <details> nativo: teclado e leitor de tela já entendem */
+.fold > summary,
+.more > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem 0.5rem;
+    cursor: pointer;
+    list-style: none;
+}
+.fold > summary::-webkit-details-marker,
+.more > summary::-webkit-details-marker,
+.bud > summary::-webkit-details-marker {
+    display: none;
+}
+/* bloco que inteiro vira uma linha: a área de toque vai até a borda do painel */
+.fold > summary {
+    margin: calc(-1 * var(--pad));
+    padding: var(--pad);
+    border-radius: inherit;
+}
+.fold {
+    scroll-margin-top: 1rem;
+}
+.fold[open] > summary {
+    margin-bottom: 0;
+    padding-bottom: 0.9rem;
+}
+.more > summary {
+    width: fit-content;
+    min-height: 40px;
+    color: var(--ink-2);
+    font-size: 0.86rem;
+    font-weight: 650;
+}
+.chev {
+    color: var(--muted);
+    transition: rotate 0.2s var(--ease);
+}
+[open] > summary > .chev,
+.chev.up {
+    rotate: 180deg;
+}
+/* nome à esquerda, valor à direita */
+.kv {
+    display: grid;
+    gap: 0.55rem;
+    margin: 0.2rem 0 0.8rem;
+    font-size: 0.9rem;
+}
+.kv > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+}
+.kv dt {
+    color: var(--muted);
+}
+.kv dd {
+    margin: 0;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+.cc-limit > summary {
+    flex-wrap: wrap;
+    padding-block: 0.95rem;
+}
+.cc-limit > summary .meter {
+    flex: 1 0 100%;
+    height: 6px;
+    margin-top: 0.25rem;
+}
+.inv-total {
+    margin-top: 0.2rem;
+    font-size: clamp(1.9rem, 7vw, 2.4rem);
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+}
+.inv-when {
+    margin: 0.15rem 0 0.7rem;
+}
 details.table-view {
     margin-top: 0.6rem;
     font-size: 0.82rem;
 }
 details.table-view summary {
     cursor: pointer;
-    color: var(--muted);
+    color: var(--ink-2);
     font-weight: 650;
 }
 details.table-view table {
@@ -2173,43 +2266,11 @@ tx-form.closing .drawer {
     background: var(--ink);
     height: 3px;
 }
-.pace-stats {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1rem;
-    margin: 0.2rem 0 1.1rem;
-    padding: 1rem 1.1rem;
-    border-radius: 16px;
-    background: var(--sunk);
-}
-.pace-stats span {
-    display: block;
-    font-size: 0.76rem;
-    font-weight: 650;
-    color: var(--muted);
-    margin-bottom: 0.2rem;
-}
-.pace-stats b {
-    font-size: clamp(1.05rem, 2.4vw, 1.35rem);
-    font-weight: 750;
-    letter-spacing: -0.02em;
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-}
 .delta[data-dir='up'] {
     color: var(--danger);
 }
 .delta[data-dir='down'] {
     color: var(--in-text);
-}
-@media (max-width: 520px) {
-    .pace-stats {
-        grid-template-columns: 1fr 1fr;
-    }
-    .pace-stats > :last-child {
-        grid-column: 1 / -1;
-    }
 }
 .delta[data-dir='eq'] {
     color: var(--ink-2);
@@ -2775,6 +2836,11 @@ details.guide code {
 .tx-val input,
 .tx-val select {
     flex: 1;
+    min-width: 0;
+}
+/* não aumenta a linha quando aparece; o ✕ fica alinhado com a borda do campo */
+.tx-val .btn.icon {
+    margin: -0.6rem -0.7rem -0.6rem 0;
 }
 .cat-ico.round {
     width: 38px;
@@ -3403,31 +3469,6 @@ body:has(.sel-bar) .toast {
     color: var(--paper);
 }
 
-/* composição da fatura (como no Organizze: saldo anterior, gastos, pagamentos) */
-.inv-break {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.5rem;
-    padding: 0.8rem;
-    border-radius: 14px;
-    background: var(--sunk);
-    margin-bottom: 0.6rem;
-}
-.inv-break span {
-    display: block;
-    font-size: 0.74rem;
-    font-weight: 650;
-    color: var(--muted);
-}
-.inv-break b {
-    font-variant-numeric: tabular-nums;
-    font-size: 0.98rem;
-}
-@media (max-width: 560px) {
-    .inv-break {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
 .pay-row .title {
     font-weight: 600;
 }
@@ -3435,22 +3476,25 @@ body:has(.sel-bar) .toast {
     scroll-margin-top: 5.5rem;
 }
 
-/* limites: toque abre os lançamentos da categoria */
-.bud-open {
+/* limites: a linha inteira abre comparação e ações */
+.bud > summary {
+    display: block;
+    list-style: none;
     cursor: pointer;
     border-radius: 12px;
-    margin: -0.3rem -0.4rem;
-    padding: 0.3rem 0.4rem;
+    margin: -0.4rem;
+    padding: 0.4rem;
     transition: background 0.15s;
 }
-.bud-open:hover,
-.bud-open:focus-visible {
+.bud > summary:hover {
     background: var(--sunk);
+}
+.bud > .row {
+    margin-top: 0.7rem;
 }
 
 /* celular com fonte grande: valores não quebram no sinal, linha mais compacta */
-.sum-strip b,
-.inv-break b {
+.sum-strip b {
     white-space: nowrap;
 }
 @media (max-width: 560px) {
@@ -3513,15 +3557,6 @@ body:has(.sel-bar) .toast {
         -webkit-user-select: none;
         user-select: none;
         -webkit-touch-callout: none;
-    }
-}
-@media (max-width: 560px) {
-    .inv-break b {
-        font-size: 0.9rem;
-        letter-spacing: -0.02em;
-    }
-    .inv-break {
-        gap: 0.5rem 0.8rem;
     }
 }
 
@@ -3722,30 +3757,6 @@ body:has(.sel-bar) .toast {
     color: oklch(100% 0 0 / 0.92);
     font-variant-numeric: tabular-nums;
 }
-/* cartões na início: valores numa caixa, como no Organizze */
-.card-nums {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-    gap: 0.6rem;
-    margin-top: 0.55rem;
-    padding: 0.6rem 0.8rem;
-    border-radius: 14px;
-    background: var(--sunk);
-}
-.card-nums span {
-    display: block;
-    font-size: 0.74rem;
-    font-weight: 650;
-    color: var(--muted);
-}
-.card-nums b {
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-.card-nums > div:last-child {
-    text-align: right;
-}
 
 /* notificações recentes: mesma largura à direita em todas as linhas (botão "revisar de novo" ou espaço) */
 .notif-row .notif-gap {
@@ -3855,7 +3866,7 @@ body:has(.sel-bar) .toast {
     gap: 0.4rem;
     font-size: 0.82rem;
     color: var(--ink-2);
-    margin: -0.3rem 0 0.4rem;
+    margin-top: 1rem;
 }
 .seg.small button {
     padding: 0.25rem 0.6rem;
@@ -3881,6 +3892,7 @@ body:has(.sel-bar) .toast {
 }
 .donut-center b {
     font-size: 1.15rem;
+    letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
 }
 /* fatia tocada no celular: nome, valor e % no centro */
@@ -3899,18 +3911,6 @@ body:has(.sel-bar) .toast {
 }
 .cat-list .item {
     padding-block: 0.55rem;
-}
-.cat-bar {
-    height: 4px;
-    margin-top: 0.3rem;
-    border-radius: 2px;
-    background: var(--sunk);
-    overflow: hidden;
-}
-.cat-bar span {
-    display: block;
-    height: 100%;
-    border-radius: 2px;
 }
 .cat-val {
     text-align: right;
@@ -4562,6 +4562,10 @@ body:has(.sel-bar) .toast {
     .tx-list .item + .item::before {
         right: 0;
     }
+    /* categoria e conta cabem numa linha: a lista fica com linhas da mesma altura */
+    .tx-list .item .sub {
+        white-space: nowrap;
+    }
     .tx-list .empty-state {
         padding: 1.2rem 1rem;
     }
@@ -4649,6 +4653,7 @@ body:has(.sel-bar) .toast {
     border: 1px dashed color-mix(in oklch, var(--brand) 50%, var(--line));
     border-radius: 14px;
     background: color-mix(in oklch, var(--lime) 14%, var(--surface));
+    text-align: left;
     color: var(--ink);
     font: inherit;
     font-weight: 650;
@@ -4705,10 +4710,6 @@ body:has(.sel-bar) .toast {
     .cards-page .day {
         padding: 1rem 0 0.4rem;
         font-size: 0.85rem;
-    }
-    /* total da fatura desce para baixo do título: alinha à esquerda junto com o "a pagar" */
-    .cards-page .panel-head > div[style*='text-align'] {
-        text-align: left !important;
     }
     /* pagar fatura: botão grande na largura toda */
     .cards-page form .btn.lime {
@@ -4948,9 +4949,7 @@ body:has(.sel-bar) .toast {
         box-shadow: none;
         border-radius: 18px;
     }
-    .pace-stats,
-    .cards-total,
-    .inv-break {
+    .cards-total {
         background: color-mix(in oklch, var(--sunk) 55%, var(--surface));
     }
 }

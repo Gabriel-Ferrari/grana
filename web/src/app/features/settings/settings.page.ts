@@ -1,5 +1,5 @@
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { BANKS, Bank, BankLogo, CardArt, NETWORKS, bankOf, bankPackage, networkLogo, bankName, bankColor } from '../../shared/banks';
 import {
@@ -63,13 +63,9 @@ type Row = Record<string, any>;
                                         <span class="tag">arquivada</span>
                                     }
                                 </div>
-                                <div class="sub">
-                                    @if (a['notify_package']) {
-                                        <g-icon name="notifications" [size]="14" />{{ bankName(a['notify_package']) }}
-                                    } @else {
-                                        sem notificação ligada
-                                    }
-                                </div>
+                                @if (a['notify_package']) {
+                                    <div class="sub"><g-icon name="notifications" [size]="14" />{{ bankName(a['notify_package']) }}</div>
+                                }
                             </div>
                             <span
                                 class="order-btns"
@@ -136,17 +132,11 @@ type Row = Record<string, any>;
                             <div class="grow">
                                 <div class="title">
                                     {{ c['name'] }}
-                                    @if (c['last4']) {
-                                        <span class="tag">final {{ c['last4'] }}</span>
-                                    }
                                     @if (c['archived']) {
                                         <span class="tag">arquivado</span>
                                     }
                                 </div>
-                                <div class="sub">
-                                    fecha {{ c['closing_day'] }} · vence {{ c['due_day'] }} ·
-                                    {{ c['notify_package'] ? bankName(c['notify_package']) : 'sem notificação' }}
-                                </div>
+                                <div class="sub">fecha {{ c['closing_day'] }} · vence {{ c['due_day'] }}</div>
                             </div>
                             @if (networkLogo(c['network']); as n) {
                                 <img class="net-logo" [src]="n" alt="" referrerpolicy="no-referrer" />
@@ -188,11 +178,16 @@ type Row = Record<string, any>;
 
         <g-openfinance class="reveal" />
 
-        <section class="panel reveal">
-            <div class="panel-head">
-                <h2>Categorias</h2>
-                <button class="btn" (click)="create('categories')"><g-icon name="add" [size]="18" />Categoria</button>
-            </div>
+        <!-- o que se mexe de vez em quando: uma linha com a situação, o resto a um toque -->
+        <details class="panel fold reveal" id="categorias" [open]="openCats">
+            <summary>
+                <h2 class="grow">Categorias</h2>
+                <span class="muted small">{{ rows().categories.length }}</span>
+                <g-icon name="expand_more" class="chev" />
+            </summary>
+            <button class="btn" style="margin-bottom:.8rem" (click)="create('categories')">
+                <g-icon name="add" [size]="18" />Categoria
+            </button>
             <div class="grid-2">
                 @for (k of ['expense', 'income']; track k) {
                     <div>
@@ -250,13 +245,14 @@ type Row = Record<string, any>;
                     </div>
                 }
             </div>
-        </section>
+        </details>
 
-        <section class="panel reveal">
-            <div class="panel-head">
-                <h2>Tags</h2>
-                <span class="muted small">{{ tags().length }}</span>
-            </div>
+        <details class="panel fold reveal" id="tags">
+            <summary>
+                <h2 class="grow">Tags</h2>
+                <span class="muted small">{{ tags().length || 'nenhuma' }}</span>
+                <g-icon name="expand_more" class="chev" />
+            </summary>
             <div class="list">
                 @for (t of tags(); track t.tag) {
                     <div class="item">
@@ -299,10 +295,14 @@ type Row = Record<string, any>;
                     </div>
                 }
             </div>
-        </section>
+        </details>
 
-        <section class="panel reveal">
-            <div class="panel-head"><h2>Sugestões de descrição</h2></div>
+        <details class="panel fold reveal">
+            <summary>
+                <h2 class="grow">Sugestões de descrição</h2>
+                <span class="muted small">{{ sugg().months ? sugg().months + ' meses' : 'todo o histórico' }}</span>
+                <g-icon name="expand_more" class="chev" />
+            </summary>
             <p class="muted small" style="margin:0 0 .8rem">
                 Ao digitar a descrição de um lançamento novo, o grana sugere as que você já usou (e a categoria delas).
             </p>
@@ -321,16 +321,17 @@ type Row = Record<string, any>;
                     da conta ou cartão escolhido no lançamento</label
                 >
             </div>
-        </section>
+        </details>
 
-        <section class="panel reveal" id="avisos">
-            <div class="panel-head">
-                <h2>Avisos no celular</h2>
-                <g-icon name="notifications" class="muted" />
-            </div>
+        <details class="panel fold reveal" id="avisos">
+            <summary>
+                <h2 class="grow">Avisos no celular</h2>
+                <span class="muted small">{{ pushLabel() }}</span>
+                <g-icon name="expand_more" class="chev" />
+            </summary>
             <p class="muted" style="margin:0 0 1rem">
-                Todo dia às 8h, como no Organizze: contas a pagar e a receber do dia, fatura vencendo ou fechando amanhã, limite chegando
-                perto ou estourado e, às segundas, o que ficou atrasado.
+                Todo dia às 8h: contas do dia, fatura vencendo ou fechando amanhã e limite chegando perto. Às segundas, o que ficou
+                atrasado.
             </p>
             @switch (pushState()) {
                 @case ('on') {
@@ -352,13 +353,14 @@ type Row = Record<string, any>;
                     <button class="btn primary" (click)="enablePush()"><g-icon name="notifications" [size]="18" />Ativar avisos</button>
                 }
             }
-        </section>
+        </details>
 
-        <section class="panel reveal">
-            <div class="panel-head">
-                <h2>Segurança</h2>
-                <g-icon name="lock" class="muted" />
-            </div>
+        <details class="panel fold reveal">
+            <summary>
+                <h2 class="grow">Segurança</h2>
+                <span class="muted small">senha</span>
+                <g-icon name="expand_more" class="chev" />
+            </summary>
             <p class="muted" style="margin:0 0 1rem">
                 Entre também com <b>{{ store.session()?.user?.email }}</b> e uma senha, além do Google.
             </p>
@@ -371,8 +373,8 @@ type Row = Record<string, any>;
                 /></label>
                 <button class="btn primary"><g-icon name="lock" [size]="18" />Definir senha</button>
             </form>
-            <p class="muted small" style="margin:.8rem 0 0">Mínimo de 8 caracteres. Cada conta vê só os próprios dados.</p>
-        </section>
+            <p class="muted small" style="margin:.8rem 0 0">Mínimo de 8 caracteres.</p>
+        </details>
 
         @if (edit(); as e) {
             <div class="scrim" (click)="edit.set(null)" (keydown.escape)="edit.set(null)" tabindex="-1"></div>
@@ -575,6 +577,12 @@ export class Settings {
     }
     store = inject(Store);
     router = inject(Router);
+    pushLabel = computed(
+        () => ({ on: 'ligados', blocked: 'bloqueados', unsupported: 'só no celular' })[pushState() as string] ?? 'desligados',
+    );
+    /** seção pedida pelo link (#bancos, #categorias) */
+    private anchor = inject(ActivatedRoute).snapshot.fragment;
+    openCats = this.anchor === 'categorias';
     /** links de outras telas: ?novo=cards abre o cadastro; ?cartao=<id> abre a edição do cartão */
     novo = input<string>();
     cartao = input<string>();
@@ -684,6 +692,12 @@ export class Settings {
             sb.rpc('report_by_tag', { p_from: '2000-01-01', p_to: '2100-12-31' }).then((r) => r.data ?? []),
         ]);
         this.rows.set({ accounts: [...a].sort(byPosition), cards: [...c].sort(byPosition), categories: [...k].sort(byPosition) });
+        // as listas chegam depois da rolagem do roteador e empurram a seção pedida: volta para ela uma vez
+        if (this.anchor) {
+            const id = this.anchor;
+            setTimeout(() => document.getElementById(id)?.scrollIntoView());
+            this.anchor = null;
+        }
         const card = this.rows().cards.find((r) => r['id'] === this.cartao()),
             novo = this.novo() as Kind | undefined;
         if (card || (novo && novo in this.rows())) {

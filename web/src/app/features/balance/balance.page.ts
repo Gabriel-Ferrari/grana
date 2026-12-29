@@ -1,6 +1,6 @@
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
-import { BrlPipe, DmyPipe, Store, addMonths, catIcon, monthEnd, monthLabel, monthStart, must, sb, today, swr, cached } from '../../core';
+import { BrlPipe, Store, addMonths, catIcon, monthEnd, monthLabel, monthStart, must, sb, today, swr, cached } from '../../core';
 import { BalanceLine, Donut, Flow, FlowMonth, RankItem } from '../../shared/ui/charts';
 import { Icon } from '../../shared/ui/icon';
 
@@ -23,7 +23,7 @@ interface CatRow {
 
 /** Balanço do mês (como o Relatórios do Organizze): entradas x saídas, onde mais gastou, saldo nas contas e últimos meses. */
 @Component({
-    imports: [BrlPipe, DmyPipe, Icon, Flow, BalanceLine, Donut],
+    imports: [BrlPipe, Icon, Flow, BalanceLine, Donut],
     template: `
         <div class="page-title reveal">
             <h1>Balanço</h1>
@@ -37,7 +37,6 @@ interface CatRow {
         <section class="panel reveal" [class.loading]="loading()">
             <div class="panel-head">
                 <h2>Entradas x Saídas</h2>
-                <span class="muted small">{{ month() | dmy: true }} a {{ lastDay() | dmy: true }}</span>
             </div>
             <div class="io">
                 <div class="io-bars" aria-hidden="true">
@@ -49,7 +48,7 @@ interface CatRow {
                         <span>Entradas</span><b class="pos">{{ cur().income | brl }}</b>
                     </div>
                     <div>
-                        <span>Saídas</span><b class="neg">{{ -cur().expense | brl }}</b>
+                        <span>Saídas</span><b>{{ -cur().expense | brl }}</b>
                     </div>
                     <div class="res">
                         <span>Resultado</span
@@ -72,7 +71,7 @@ interface CatRow {
             @if (catItems().length) {
                 <g-donut [items]="catItems()" [caption]="kind() === 'exp' ? 'Despesas' : 'Receitas'" (pick)="openCat($event)" />
                 <div class="list cat-list">
-                    @for (c of catItems(); track c.id) {
+                    @for (c of allCats() ? catItems() : catItems().slice(0, 5); track c.id) {
                         <div class="item click" (click)="openCat(c.id)" (keydown.enter)="openCat(c.id)" tabindex="0">
                             <span class="cat-ico" [style.--cc]="c.color"
                                 ><span class="ms">{{ c.icon }}</span></span
@@ -87,6 +86,12 @@ interface CatRow {
                         </div>
                     }
                 </div>
+                @if (catItems().length > 5) {
+                    <button type="button" class="btn ghost sm flush" (click)="allCats.set(!allCats())" [attr.aria-expanded]="allCats()">
+                        {{ allCats() ? 'Ver menos' : 'Ver todas (' + catItems().length + ')' }}
+                        <g-icon name="expand_more" [size]="18" class="chev" [class.up]="allCats()" />
+                    </button>
+                }
             } @else if (!loading()) {
                 <div class="empty-state">
                     <g-icon name="donut_large" />
@@ -97,10 +102,7 @@ interface CatRow {
 
         <section class="panel reveal" [class.loading]="loading()">
             <div class="panel-head">
-                <div>
-                    <h2>Saldo nas contas</h2>
-                    <p class="muted small" style="margin:.15rem 0 0">Só contas (sem cartões); toque num dia para ver os lançamentos</p>
-                </div>
+                <h2>Saldo nas contas</h2>
             </div>
             <div class="bal-ends">
                 <div>
@@ -113,37 +115,39 @@ interface CatRow {
                 </div>
             </div>
             <g-balance [points]="line()" />
-            <h3 class="small muted" style="margin:1rem 0 .2rem">Entrou e saiu das contas, por dia</h3>
-            <g-flow [months]="bars()" [showNet]="false" [height]="180" (pick)="openDay($event)" />
+            <details class="more">
+                <summary>Entrou e saiu por dia<g-icon name="expand_more" [size]="18" class="chev" /></summary>
+                <g-flow [months]="bars()" [showNet]="false" [height]="180" (pick)="openDay($event)" />
+            </details>
         </section>
 
         <section class="panel reveal">
             <div class="panel-head">
-                <div>
-                    <h2>Últimos meses</h2>
-                    <p class="muted small" style="margin:.15rem 0 0">Toque num mês para ver o balanço dele</p>
-                </div>
+                <h2>Últimos meses</h2>
             </div>
             <g-flow [months]="monthBars()" [active]="month().slice(0, 7)" (pick)="setMonth($event)" />
-            <div class="list" style="margin-top:.6rem">
-                @for (x of months().slice().reverse(); track x.month) {
-                    <div
-                        class="item click"
-                        [class.sel]="x.month.slice(0, 7) === month().slice(0, 7)"
-                        (click)="setMonth(x.month.slice(0, 7))"
-                        (keydown.enter)="setMonth(x.month.slice(0, 7))"
-                        tabindex="0"
-                    >
-                        <div class="grow">
-                            <div class="title">{{ monthName(x.month) }}</div>
-                            <div class="sub">entrou {{ x.income | brl }} · saiu {{ x.expense | brl }}</div>
+            <details class="more">
+                <summary>Ver os números<g-icon name="expand_more" [size]="18" class="chev" /></summary>
+                <div class="list">
+                    @for (x of months().slice().reverse(); track x.month) {
+                        <div
+                            class="item click"
+                            [class.sel]="x.month.slice(0, 7) === month().slice(0, 7)"
+                            (click)="setMonth(x.month.slice(0, 7))"
+                            (keydown.enter)="setMonth(x.month.slice(0, 7))"
+                            tabindex="0"
+                        >
+                            <div class="grow">
+                                <div class="title">{{ monthName(x.month) }}</div>
+                                <div class="sub">entrou {{ x.income | brl }} · saiu {{ x.expense | brl }}</div>
+                            </div>
+                            <span class="amt" [class.pos]="x.income - x.expense > 0" [class.neg]="x.income - x.expense < 0">{{
+                                x.income - x.expense | brl
+                            }}</span>
                         </div>
-                        <span class="amt" [class.pos]="x.income - x.expense > 0" [class.neg]="x.income - x.expense < 0">{{
-                            x.income - x.expense | brl
-                        }}</span>
-                    </div>
-                }
-            </div>
+                    }
+                </div>
+            </details>
         </section>
     `,
     styles: [
@@ -223,11 +227,11 @@ export class Balance {
         return d ? d.balance - d.income + d.expense : 0;
     });
     endBal = computed(() => this.days().at(-1)?.balance ?? 0);
-    lastDay = computed(() => monthEnd(this.month()));
     /** barras de entradas x saídas: a maior ocupa a altura toda */
     barPct = (v: number) => (v / (Math.max(this.cur().income, this.cur().expense) || 1)) * 100;
     /** categorias do mês (já somadas na categoria-pai pelo banco), da maior para a menor, como no Organizze */
     kind = signal<'exp' | 'inc'>('exp');
+    allCats = signal(false);
     byCat = signal<CatRow[]>([]);
     catItems = computed(() => {
         const k = this.kind() === 'exp' ? 'expense' : 'income';
@@ -246,7 +250,7 @@ export class Balance {
             .sort((a, b) => b.value - a.value);
     });
     catTotal = computed(() => this.catItems().reduce((s, c) => s + c.value, 0));
-    pct = (v: number) => (this.catTotal() ? Math.round((v / this.catTotal()) * 1000) / 10 : 0);
+    pct = (v: number) => (this.catTotal() ? Math.round((v / this.catTotal()) * 100) : 0);
     line = computed(() => this.days().map((d) => ({ label: d.day.slice(8) + '/' + d.day.slice(5, 7), value: d.balance })));
     bars = computed<FlowMonth[]>(() =>
         this.days().map((d) => ({ key: d.day, label: String(+d.day.slice(8)), inc: d.income, exp: d.expense })),

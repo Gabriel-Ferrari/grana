@@ -79,7 +79,7 @@ async function login(page, pass = PASSWORD) {
     // hover no gráfico de ritmo -> tooltip
     const box = await page.locator('g-pace canvas').boundingBox();
     await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
-    ok('números de destaque', (await page.locator('.pace-stats b').count()) === 3);
+    ok('números de destaque', (await page.locator('.panel', { has: page.locator('g-pace') }).locator('.kv dd').count()) === 3);
 
     // barra clicável -> lançamentos filtrados
     const firstBar = await page.locator('.rank button .name').first().innerText();
@@ -203,7 +203,8 @@ async function login(page, pass = PASSWORD) {
     await page.screenshot({ path: `${OUT}/d-limites.png`, fullPage: true });
     await page.goto(`${TARGET_URL}/ajustes`);
     await page.waitForTimeout(1000);
-    await page.locator('section', { hasText: 'Categorias' }).locator('.item.click').first().click();
+    await page.locator('#categorias > summary').click();
+    await page.locator('#categorias .item.click').first().click();
     await page.waitForSelector('.icon-grid');
     ok('seletor de ícone', (await page.locator('.icon-grid button').count()) > 30);
     ok('painel Open Finance', await page.locator('g-openfinance').isVisible());
@@ -233,6 +234,7 @@ async function login(page, pass = PASSWORD) {
     await page.screenshot({ path: `${OUT}/d-banco.png` });
     await page.locator('.drawer button[aria-label=Fechar]').click();
     // definir senha nova, sair, entrar com ela, voltar a senha original
+    await page.locator('.fold > summary', { hasText: 'Segurança' }).click();
     await page.getByLabel('Nova senha').fill('grana-teste-123');
     await page.getByLabel('Repita').fill('grana-teste-123');
     await page.getByRole('button', { name: 'Definir senha' }).click();
@@ -244,6 +246,7 @@ async function login(page, pass = PASSWORD) {
     await login(page, 'grana-teste-123');
     ok('entra com a senha nova', true);
     await page.goto(`${TARGET_URL}/ajustes`);
+    await page.locator('.fold > summary', { hasText: 'Segurança' }).click();
     await page.getByLabel('Nova senha').fill(PASSWORD);
     await page.getByLabel('Repita').fill(PASSWORD);
     await page.getByRole('button', { name: 'Definir senha' }).click();

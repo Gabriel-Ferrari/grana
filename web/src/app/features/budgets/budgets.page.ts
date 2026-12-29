@@ -39,7 +39,9 @@ import { Skeleton } from '../../shared/ui/skeleton';
         <section class="panel hero reveal">
             <span class="muted">Gasto nas categorias com limite</span>
             <div class="hero-value" style="font-size:clamp(2rem,5vw,2.8rem)">
-                {{ totalUsed() | brl }}&ngsp;<span style="font-size:.45em;font-weight:600" class="muted">de {{ totalLimit() | brl }}</span>
+                {{ totalUsed() | brl }}&ngsp;<span style="font-size:.45em;font-weight:600;letter-spacing:0" class="muted"
+                    >de {{ totalLimit() | brl }}</span
+                >
             </div>
             @if (totalLimit()) {
                 <p style="margin:.1rem 0 .3rem;font-weight:650" [class.neg]="totalUsed() > totalLimit()">
@@ -47,43 +49,34 @@ import { Skeleton } from '../../shared/ui/skeleton';
                 </p>
             }
             @if (pace() !== null) {
-                <p class="muted" style="margin:0">
-                    Passaram {{ (pace()! * 100).toFixed(0) }}% do mês. O traço em cada barra marca até onde seria o ritmo ideal hoje.
-                </p>
+                <p class="muted small" style="margin:0">O traço na barra é o ritmo ideal de hoje.</p>
             }
         </section>
 
         <section class="panel reveal" [class.loading]="loading()">
             <div class="stack" style="gap:1.4rem">
                 @for (b of items(); track b.category_id) {
-                    <div>
-                        <div
-                            class="bud-open"
-                            role="link"
-                            tabindex="0"
-                            (click)="open(b.category_id)"
-                            (keydown.enter)="open(b.category_id)"
-                            title="Ver lançamentos da categoria"
-                        >
-                            <g-meter [label]="b.name" [value]="b.used" [max]="b.amount" [pace]="pace()" />
-                        </div>
-                        <div class="row between small" style="margin-top:.25rem;gap:.6rem">
+                    <details class="bud">
+                        <summary><g-meter [label]="b.name" [value]="b.used" [max]="b.amount" [pace]="pace()" /></summary>
+                        <div class="row between small wrap">
                             <span class="muted">
                                 @if (b.prev) {
-                                    {{ b.used >= b.prev ? '▲' : '▼' }} {{ pct(b.used, b.prev) }}% vs {{ prevLabel() }} ({{ b.prev | brl }})
+                                    {{
+                                        pct(b.used, b.prev)
+                                            ? pct(b.used, b.prev) + '% a ' + (b.used > b.prev ? 'mais' : 'menos') + ' que'
+                                            : 'igual a'
+                                    }}
+                                    {{ prevLabel() }} ({{ b.prev | brl }})
                                 } @else {
                                     sem gasto em {{ prevLabel() }}
                                 }
                             </span>
-                            <button
-                                class="btn ghost"
-                                style="font-size:.78rem;padding:.2rem .4rem;margin-right:-.4rem"
-                                (click)="remove(b.category_id, b.name)"
-                            >
-                                <g-icon name="close" [size]="15" />remover
-                            </button>
+                            <span class="row">
+                                <button class="btn ghost sm" (click)="remove(b.category_id, b.name)">Remover</button>
+                                <button class="btn sm" (click)="open(b.category_id)">Ver lançamentos</button>
+                            </span>
                         </div>
-                    </div>
+                    </details>
                 } @empty {
                     @if (loading()) {
                         <g-skeleton [rows]="4" />
@@ -99,8 +92,11 @@ import { Skeleton } from '../../shared/ui/skeleton';
             </div>
         </section>
 
-        <section class="panel reveal">
-            <h2 style="margin-bottom:.8rem">Novo limite</h2>
+        <details class="panel fold reveal" [open]="!loading() && !items().length">
+            <summary>
+                <h2 class="grow">Novo limite</h2>
+                <g-icon name="expand_more" class="chev" />
+            </summary>
             <form class="row wrap" (ngSubmit)="add()">
                 <label style="min-width:200px"
                     >Categoria
@@ -127,7 +123,7 @@ import { Skeleton } from '../../shared/ui/skeleton';
                     }
                 </div>
             }
-        </section>
+        </details>
     `,
 })
 export class Budgets {
@@ -150,7 +146,7 @@ export class Budgets {
             p = this.pace();
         if (used > lim) return 'limite do mês estourado';
         if (p === null) return used / lim > 0.9 ? 'quase no limite' : 'dentro do limite';
-        return used / lim <= p ? 'no ritmo, boa margem' : 'acima do ritmo: segure até o fim do mês';
+        return used / lim <= p ? 'no ritmo' : 'acima do ritmo';
     });
     open(cat: string) {
         this.router.navigate(['/lancamentos'], { queryParams: { cat, m: this.month().slice(0, 7) } });

@@ -129,7 +129,7 @@ type Inv = Invoice & { due: number; running_due: number };
                     <span>Entradas</span><b class="pos">{{ totals().inc | brl }}</b>
                 </div>
                 <div>
-                    <span>Saídas</span><b class="neg">{{ -totals().exp | brl }}</b>
+                    <span>Saídas</span><b>{{ -totals().exp | brl }}</b>
                 </div>
                 <div>
                     <span>Resultado</span><b [class.neg]="totals().inc + totals().exp < 0">{{ totals().inc + totals().exp | brl }}</b>
@@ -140,11 +140,13 @@ type Inv = Invoice & { due: number; running_due: number };
         <section class="panel tx-list reveal" [class.loading]="loading()">
             @for (g of groups(); track g.date) {
                 <div class="day">
-                    <span>{{ g.label }}</span
-                    ><span class="num"
-                        >{{ g.sum | brl }}
+                    <span>{{ g.label }}</span>
+                    <span class="num">
+                        @if (g.items.length > 1) {
+                            {{ g.sum | brl }}
+                        }
                         @if (dayBal().get(g.date); as b) {
-                            <em class="day-bal" [class.neg]="b < 0" title="Saldo nas contas no fim do dia">· saldo {{ b | brl }}</em>
+                            <em class="day-bal" [class.neg]="b < 0" title="Saldo nas contas no fim do dia">saldo {{ b | brl }}</em>
                         }
                     </span>
                 </div>
@@ -189,13 +191,11 @@ type Inv = Invoice & { due: number; running_due: number };
                                     @if (t.installments) {
                                         <span class="tag">{{ t.installment }}/{{ t.installments }}</span>
                                     }
-                                    @if (t.recurring) {
-                                        <span class="tag"><g-icon name="repeat" [size]="13" />fixo</span>
-                                    }
-                                    @if (t.source === 'notification') {
+                                    <!-- de onde veio só interessa enquanto não foi conferido -->
+                                    @if (!t.reviewed && t.source === 'notification') {
                                         <span class="tag auto"><g-icon name="notifications" [size]="13" />auto</span>
                                     }
-                                    @if (t.source === 'openfinance') {
+                                    @if (!t.reviewed && t.source === 'openfinance') {
                                         <span class="tag auto"><g-icon name="account_balance" [size]="13" />banco</span>
                                     }
                                     @if (t.attachments?.length) {
@@ -206,22 +206,24 @@ type Inv = Invoice & { due: number; running_due: number };
                                     }
                                 </div>
                                 <div class="sub">
+                                    @if (t.recurring) {
+                                        <g-icon name="repeat" [size]="14" title="Fixo: repete todo mês" />
+                                    }
+                                    <g-icon [name]="t.card_id ? 'credit_card' : 'account_balance'" [size]="14" />{{
+                                        store.originName().get(t.account_id ?? t.card_id ?? '')
+                                    }}
+                                    ·
                                     {{
                                         t.source === 'invoice'
                                             ? 'Fatura a pagar'
                                             : (store.catById().get(t.category_id ?? '')?.name ??
                                               (t.transfer_id ? 'Transferência' : t.pays_card_id ? 'Pagamento de fatura' : 'Sem categoria'))
                                     }}
-                                    · <g-icon [name]="t.card_id ? 'credit_card' : 'account_balance'" [size]="14" />{{
-                                        store.originName().get(t.account_id ?? t.card_id ?? '')
-                                    }}
                                 </div>
                             </div>
                             <!-- valor e 👍 empilhados no celular (Organizze): sobra espaço para o nome -->
                             <div class="amt-col">
-                                <span class="amt" [class.pos]="t.amount > 0" [class.neg]="t.amount < 0 && !t.transfer_id">{{
-                                    t.amount | brl
-                                }}</span>
+                                <span class="amt" [class.pos]="t.amount > 0">{{ t.amount | brl }}</span>
                                 @if (t.account_id) {
                                     <button
                                         class="paid-btn"
@@ -263,7 +265,7 @@ type Inv = Invoice & { due: number; running_due: number };
                             <span>Entradas</span><b class="pos">{{ totals().inc | brl }}</b>
                         </div>
                         <div>
-                            <span>Saídas</span><b class="neg">{{ totals().exp | brl }}</b>
+                            <span>Saídas</span><b>{{ totals().exp | brl }}</b>
                         </div>
                         @if (isCash()) {
                             <div>

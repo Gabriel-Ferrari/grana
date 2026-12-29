@@ -48,7 +48,8 @@ const CARD_NAMES: Record<CardId, string> = {
     cartoes: 'Cartões',
     contas: 'Contas',
 };
-const DEFAULT_LAYOUT: HomeCard[] = (['ritmo', 'onde', 'equilibrio', 'revisar', 'apagar', 'cartoes', 'contas'] as CardId[]).map((id) => ({
+/** primeiro o que pede ação (revisar, pagar), depois a leitura do mês */
+const DEFAULT_LAYOUT: HomeCard[] = (['revisar', 'apagar', 'ritmo', 'onde', 'cartoes', 'contas', 'equilibrio'] as CardId[]).map((id) => ({
     id,
     hidden: false,
 }));
@@ -166,14 +167,7 @@ function loadLayout(): HomeCard[] {
                         @switch (id) {
                             @case ('ritmo') {
                                 <section class="panel">
-                                    <div class="panel-head">
-                                        <div>
-                                            <h2>Ritmo de gastos</h2>
-                                            <p class="muted small" style="margin:.15rem 0 0">
-                                                Quanto você já gastou no mês, comparado com o normal dos últimos 3 meses
-                                            </p>
-                                        </div>
-                                    </div>
+                                    <h2>Ritmo de gastos</h2>
                                     <p class="pace-verdict" [attr.data-dir]="pace().dir">
                                         <g-icon
                                             [name]="
@@ -187,29 +181,29 @@ function loadLayout(): HomeCard[] {
                                         />
                                         {{ pace().verdict }}
                                     </p>
-                                    <p class="muted" style="margin:.2rem 0 .9rem">
-                                        @if (pace().now) {
-                                            Até hoje (dia {{ pace().cur.length }}) você gastou <b>{{ pace().now | brl }}</b
-                                            >. Normalmente, até o dia {{ pace().cur.length }}, seriam <b>{{ pace().ref | brl }}</b
-                                            >{{ paceDiff() }}.
-                                        } @else {
-                                            Nenhum gasto lançado neste mês ainda.
-                                        }
-                                    </p>
-                                    <div class="pace-stats">
-                                        <div>
-                                            <span>Gasto até hoje</span><b>{{ pace().now | brl }}</b>
-                                        </div>
-                                        <div>
-                                            <span>Normal até hoje</span><b>{{ pace().ref | brl }}</b>
-                                        </div>
-                                        <div>
-                                            <span>Previsão do mês</span><b>{{ pace().forecast | brl }}</b>
-                                        </div>
-                                    </div>
+                                    @if (pace().now) {
+                                        <p class="muted" style="margin:.1rem 0 .9rem">
+                                            {{ paceDiff() || (pace().now | brl) }} até hoje, dia {{ pace().cur.length }}
+                                        </p>
+                                    }
                                     <g-pace [current]="pace().cur" [average]="pace().avg" [days]="pace().days" />
-                                    <details class="table-view">
-                                        <summary>Ver em tabela</summary>
+                                    <details class="more table-view">
+                                        <summary>Ver os números<g-icon name="expand_more" [size]="18" class="chev" /></summary>
+                                        <dl class="kv">
+                                            <div>
+                                                <dt>Gasto até hoje</dt>
+                                                <dd>{{ pace().now | brl }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>Normal até hoje</dt>
+                                                <dd>{{ pace().ref | brl }}</dd>
+                                            </div>
+                                            <div>
+                                                <dt>Previsão do mês</dt>
+                                                <dd>{{ pace().forecast | brl }}</dd>
+                                            </div>
+                                        </dl>
+                                        <p class="muted small">“Normal” é o que você costuma gastar nos últimos 3 meses.</p>
                                         <table>
                                             <tr>
                                                 <th>Dia</th>
@@ -235,6 +229,7 @@ function loadLayout(): HomeCard[] {
                                     </div>
                                     <g-rank-bars
                                         [items]="byCategory()"
+                                        [max]="4"
                                         (pick)="openCategory($event)"
                                         empty="Nenhuma despesa neste mês ainda."
                                     />
@@ -243,30 +238,27 @@ function loadLayout(): HomeCard[] {
                             @case ('equilibrio') {
                                 <section class="panel">
                                     <div class="panel-head">
-                                        <div>
-                                            <h2>Equilíbrio financeiro</h2>
-                                            <p class="muted small" style="margin:.15rem 0 0">
-                                                Regra 50/30/20: essenciais até 50% da renda, o resto até 30%, guardar 20%
-                                            </p>
-                                        </div>
-                                        <a routerLink="/ajustes">Essenciais <g-icon name="chevron_right" [size]="18" /></a>
+                                        <h2>Equilíbrio financeiro</h2>
+                                        <a routerLink="/ajustes" fragment="categorias"
+                                            >Essenciais <g-icon name="chevron_right" [size]="18"
+                                        /></a>
                                     </div>
                                     @if (bal().inc > 0) {
                                         <div class="stack" style="gap:1rem">
-                                            <g-meter label="Essenciais" [value]="bal().ess" [max]="bal().inc * 0.5" [pace]="monthPace()" />
                                             <g-meter
-                                                label="Não essenciais"
+                                                label="Essenciais (50%)"
+                                                [value]="bal().ess"
+                                                [max]="bal().inc * 0.5"
+                                                [pace]="monthPace()"
+                                            />
+                                            <g-meter
+                                                label="Não essenciais (30%)"
                                                 [value]="bal().non"
                                                 [max]="bal().inc * 0.3"
                                                 [pace]="monthPace()"
                                             />
-                                            <p
-                                                style="margin:0;font-weight:650"
-                                                [class.neg]="bal().left < bal().inc * 0.2"
-                                                [class.pos]="bal().left >= bal().inc * 0.2"
-                                            >
-                                                Sobra do mês {{ bal().left | brl }} · {{ bal().leftPct }}% da renda
-                                                {{ bal().left >= bal().inc * 0.2 ? '— meta de 20% batida' : '(meta: 20%)' }}
+                                            <p style="margin:0;font-weight:650" [class.pos]="bal().left >= bal().inc * 0.2">
+                                                Sobra {{ bal().left | brl }}, {{ bal().leftPct }}% da renda (meta 20%)
                                             </p>
                                         </div>
                                     } @else {
@@ -290,9 +282,6 @@ function loadLayout(): HomeCard[] {
                                             </div>
                                             <a routerLink="/revisar">Ver todos <g-icon name="chevron_right" [size]="18" /></a>
                                         </div>
-                                        <p class="muted small" style="margin:-.4rem 0 .6rem">
-                                            Chegaram sozinhos (notificação ou banco). Confira a categoria e aprove.
-                                        </p>
                                         <div class="list">
                                             @for (t of review().slice(0, 3); track t.id) {
                                                 <div
@@ -309,8 +298,7 @@ function loadLayout(): HomeCard[] {
                                                         <div class="title">{{ t.description }}</div>
                                                         <div class="sub">
                                                             {{ store.originName().get(t.account_id ?? t.card_id ?? '') }} ·
-                                                            {{ t.date | dmy: true }} ·
-                                                            {{ t.source === 'openfinance' ? 'banco' : 'notificação' }}
+                                                            {{ t.date | dmy: true }}
                                                         </div>
                                                         <!-- trocar a categoria aqui não abre o formulário -->
                                                         <div
@@ -328,9 +316,7 @@ function loadLayout(): HomeCard[] {
                                                         </div>
                                                     </div>
                                                     <div class="rev-side">
-                                                        <span class="amt" [class.pos]="t.amount > 0" [class.neg]="t.amount < 0">{{
-                                                            t.amount | brl
-                                                        }}</span>
+                                                        <span class="amt" [class.pos]="t.amount > 0">{{ t.amount | brl }}</span>
                                                         <button
                                                             class="btn rev-ok"
                                                             (click)="$event.stopPropagation(); approve(t)"
@@ -367,14 +353,14 @@ function loadLayout(): HomeCard[] {
                                                     <div class="title">{{ t.description }}</div>
                                                     <div class="sub" [class.neg]="t.date < hoje">
                                                         @if (t.date < hoje) {
-                                                            <g-icon name="warning" [size]="14" />atrasada ·
+                                                            <g-icon name="warning" [size]="14" />
                                                         }
-                                                        vence {{ t.date | dmy: true }}
+                                                        {{ t.date < hoje ? 'venceu' : 'vence' }} {{ t.date | dmy: true }}
                                                     </div>
                                                 </div>
                                                 <!-- valor e 👍 empilhados: no celular sobra espaço para o nome -->
                                                 <div class="amt-col">
-                                                    <span class="amt neg">{{ t.amount | brl }}</span>
+                                                    <span class="amt">{{ t.amount | brl }}</span>
                                                     <button
                                                         class="paid-btn"
                                                         (click)="$event.stopPropagation(); pay(t)"
@@ -394,7 +380,7 @@ function loadLayout(): HomeCard[] {
                                                     <div class="sub">vence {{ i.invoice_date | dmy: true }}</div>
                                                 </div>
                                                 <div class="amt-col">
-                                                    <span class="amt neg">{{ 0 - i.due | brl }}</span
+                                                    <span class="amt">{{ 0 - i.due | brl }}</span
                                                     ><span class="paid-gap"></span>
                                                 </div>
                                             </a>
@@ -425,20 +411,20 @@ function loadLayout(): HomeCard[] {
                                     <div class="cards-total">
                                         <div>
                                             <span>Faturas de {{ monthName() }}</span
-                                            ><b [class.neg]="cardsMonth().total > 0">{{ 0 - cardsMonth().total | brl }}</b>
+                                            ><b>{{ cardsMonth().total | brl }}</b>
                                         </div>
                                         @if (cardsMonth().due !== cardsMonth().total) {
                                             <div>
                                                 <span>{{ cardsMonth().due ? 'Falta pagar' : 'Situação' }}</span
-                                                ><b [class.neg]="cardsMonth().due > 0" [class.pos]="!cardsMonth().due">{{
-                                                    cardsMonth().due ? (0 - cardsMonth().due | brl) : 'tudo pago'
+                                                ><b [class.pos]="!cardsMonth().due">{{
+                                                    cardsMonth().due ? (cardsMonth().due | brl) : 'tudo pago'
                                                 }}</b>
                                             </div>
                                         }
                                     </div>
                                     <div class="list">
                                         @for (c of cards(); track c.id) {
-                                            <a class="item click" routerLink="/cartoes" [queryParams]="{ c: c.id }" style="flex-wrap:wrap">
+                                            <a class="item click" routerLink="/cartoes" [queryParams]="{ c: c.id }">
                                                 <g-card-art
                                                     [name]="c.name"
                                                     [institution]="c.institution"
@@ -456,32 +442,12 @@ function loadLayout(): HomeCard[] {
                                                         }
                                                     </div>
                                                 </div>
-                                                <div class="card-nums">
-                                                    <div>
-                                                        <span>Disponível</span><b>{{ c.available | brl }}</b>
-                                                    </div>
-                                                    <div>
-                                                        <span>Fatura atual (venc. {{ c.current_invoice_date | dmy: true }})</span
-                                                        ><b [class.neg]="c.current_invoice_due > 0">{{
-                                                            0 - c.current_invoice_due | brl
-                                                        }}</b>
-                                                    </div>
-                                                </div>
-                                                <div
-                                                    class="meter"
-                                                    [attr.data-state]="
-                                                        c.available < c.limit_cents * 0.15
-                                                            ? 'over'
-                                                            : c.available < c.limit_cents * 0.4
-                                                              ? 'warn'
-                                                              : 'ok'
-                                                    "
-                                                    style="width:100%;height:6px;margin:.45rem 0 0"
-                                                >
-                                                    <span
-                                                        class="fill"
-                                                        [style.width.%]="100 - (c.available / (c.limit_cents || 1)) * 100"
-                                                    ></span>
+                                                <div class="cat-val">
+                                                    <b>{{ c.current_invoice_due | brl }}</b>
+                                                    <!-- limite só quando está acabando; o resto está em Cartões -->
+                                                    @if (c.available < c.limit_cents * 0.15) {
+                                                        <span class="neg">limite {{ c.available | brl }}</span>
+                                                    }
                                                 </div>
                                             </a>
                                         } @empty {
@@ -496,9 +462,6 @@ function loadLayout(): HomeCard[] {
                                             </div>
                                         }
                                     </div>
-                                    <a class="btn manage-btn" routerLink="/ajustes" fragment="cartoes"
-                                        ><g-icon name="tune" [size]="18" />Gerenciar cartões</a
-                                    >
                                 </section>
                             }
                             @case ('contas') {
@@ -515,12 +478,7 @@ function loadLayout(): HomeCard[] {
                                                     <div class="title">{{ a.name }}</div>
                                                     @if (accForecast(a); as f) {
                                                         @if (f.total !== a.balance) {
-                                                            <div class="sub">
-                                                                previsto fim do mês {{ f.total | brl }}
-                                                                @if (f.cards) {
-                                                                    · inclui fatura {{ -f.cards | brl }}
-                                                                }
-                                                            </div>
+                                                            <div class="sub">previsto {{ f.total | brl }}</div>
                                                         }
                                                     }
                                                 </div>
@@ -738,14 +696,14 @@ export class Home {
         const ids = this.layout()
             .filter((c) => !c.hidden)
             .map((c) => c.id);
-        const k = Math.ceil(ids.length / 2);
+        const k = Math.floor(ids.length / 2); // o saldo já ocupa o topo da primeira coluna
         return [ids.slice(0, k), ids.slice(k)];
     });
-    /** " (R$ X a menos)" quando foge do normal; respeita ocultar valores */
+    /** "R$ X a menos" quando foge do normal; respeita ocultar valores */
     paceDiff = computed(() => {
         const p = this.pace();
         if (p.dir === 'eq') return '';
-        return ` (${hidden() ? 'R$ ••••' : brl(Math.abs(p.now - p.ref))} ${p.now > p.ref ? 'a mais' : 'a menos'})`;
+        return `${hidden() ? 'R$ ••••' : brl(Math.abs(p.now - p.ref))} ${p.now > p.ref ? 'a mais' : 'a menos'}`;
     });
     tableDays = computed(() => Array.from({ length: this.pace().cur.length }, (_, i) => i + 1));
     byCategory = computed<RankItem[]>(() =>

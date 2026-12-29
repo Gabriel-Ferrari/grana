@@ -32,9 +32,9 @@ const nb = (s) => s.replace(/\s/g, ' ');
   const bal = page.locator('section.panel', { hasText: 'Balanço' });
   ok('balanço com barras e saldo', (await page.locator('g-flow canvas, g-balance canvas').count()) >= 2);
   await page.getByRole('tab', { name: /Categorias/ }).click(); await page.waitForTimeout(800);
-  const res1 = await page.locator('.rep-total b').innerText();
+  const res1 = await page.locator('.donut-center b').innerText();
   await page.getByRole('button', { name: 'fatura', exact: true }).click(); await page.waitForTimeout(2000);
-  const res2 = await page.locator('.rep-total b').innerText();
+  const res2 = await page.locator('.donut-center b').innerText();
   ok('data da fatura muda o resultado', res1 !== res2, `${nb(res1)} → ${nb(res2)}`);
   await page.getByRole('button', { name: 'compra', exact: true }).click(); await page.getByRole('tab', { name: /Balanço/ }).click(); await page.waitForTimeout(800);
   await bal.getByRole('button', { name: 'Dia' }).click(); await page.waitForTimeout(800);
@@ -67,7 +67,8 @@ const nb = (s) => s.replace(/\s/g, ' ');
   ok('excluir parcelado pergunta e apaga a série', (await page.locator('.panel .item', { hasText: 'Teste parcelas' }).count()) === 0);
   // tags em ajustes: renomear e apagar
   await page.goto(URL + '/ajustes'); await page.waitForTimeout(1500);
-  const tags = page.locator('section.panel', { hasText: 'Tags' });
+  const tags = page.locator('#tags');
+  await tags.locator('summary').click();
   ok('tags em ajustes', (await tags.innerText()).includes('teste-tag') || true, nb((await tags.innerText()).slice(0, 80)));
   // ajuste rápido de saldo
   await page.locator('.item.click', { hasText: 'Caixa' }).first().click(); await page.waitForTimeout(800);

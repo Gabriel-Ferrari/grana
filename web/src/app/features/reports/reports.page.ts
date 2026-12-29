@@ -68,20 +68,7 @@ import { Icon } from '../../shared/ui/icon';
                                 <button [class.on]="catKind() === 'exp'" (click)="catKind.set('exp')">Despesas</button>
                                 <button [class.on]="catKind() === 'inc'" (click)="catKind.set('inc')">Receitas</button>
                             </div>
-                            <div class="rep-total">
-                                <span>Total</span
-                                ><b [class.neg]="catKind() === 'exp'" [class.pos]="catKind() === 'inc'">{{ catTotal() | brl }}</b>
-                            </div>
                         </div>
-                        @if (catKind() === 'exp') {
-                            <div class="card-date">
-                                <g-icon name="credit_card" [size]="16" />Gastos do cartão pela data da
-                                <div class="seg small" role="group" aria-label="Data do cartão">
-                                    <button [class.on]="!byInvoice()" (click)="setByInvoice(false)">compra</button>
-                                    <button [class.on]="byInvoice()" (click)="setByInvoice(true)">fatura</button>
-                                </div>
-                            </div>
-                        }
                         @if (catItems().length) {
                             <g-donut
                                 [items]="catItems()"
@@ -89,7 +76,7 @@ import { Icon } from '../../shared/ui/icon';
                                 (pick)="toggleCat($event)"
                             />
                             <div class="list cat-list">
-                                @for (c of catItems(); track c.id) {
+                                @for (c of allCats() ? catItems() : catItems().slice(0, 5); track c.id) {
                                     <div
                                         class="item click"
                                         [class.sel]="openedCat() === c.id"
@@ -103,9 +90,6 @@ import { Icon } from '../../shared/ui/icon';
                                         >
                                         <div class="grow">
                                             <div class="title">{{ c.name }}</div>
-                                            <div class="cat-bar">
-                                                <span [style.width.%]="pct(c.value)" [style.background]="c.color || 'var(--muted)'"></span>
-                                            </div>
                                         </div>
                                         <div class="cat-val">
                                             <b>{{ c.value | brl }}</b
@@ -128,9 +112,7 @@ import { Icon } from '../../shared/ui/icon';
                                                             {{ store.originName().get(t.account_id ?? t.card_id ?? '') }}
                                                         </div>
                                                     </div>
-                                                    <span class="amt" [class.neg]="t.amount < 0" [class.pos]="t.amount > 0">{{
-                                                        t.amount | brl
-                                                    }}</span>
+                                                    <span class="amt" [class.pos]="t.amount > 0">{{ t.amount | brl }}</span>
                                                 </div>
                                             } @empty {
                                                 @if (!catTxLoading()) {
@@ -144,10 +126,30 @@ import { Icon } from '../../shared/ui/icon';
                                     }
                                 }
                             </div>
+                            @if (catItems().length > 5) {
+                                <button
+                                    type="button"
+                                    class="btn ghost sm flush"
+                                    (click)="allCats.set(!allCats())"
+                                    [attr.aria-expanded]="allCats()"
+                                >
+                                    {{ allCats() ? 'Ver menos' : 'Ver todas (' + catItems().length + ')' }}
+                                    <g-icon name="expand_more" [size]="18" class="chev" [class.up]="allCats()" />
+                                </button>
+                            }
                         } @else {
                             <div class="empty-state">
                                 <g-icon name="donut_large" />
                                 <div><b>Nada no período</b>Escolha outro mês ou período.</div>
+                            </div>
+                        }
+                        @if (catKind() === 'exp') {
+                            <div class="card-date">
+                                <g-icon name="credit_card" [size]="16" />Gastos do cartão pela data da
+                                <div class="seg small" role="group" aria-label="Data do cartão">
+                                    <button [class.on]="!byInvoice()" (click)="setByInvoice(false)">compra</button>
+                                    <button [class.on]="byInvoice()" (click)="setByInvoice(true)">fatura</button>
+                                </div>
                             </div>
                         }
                     </section>
@@ -159,7 +161,7 @@ import { Icon } from '../../shared/ui/icon';
                                 <span>Entradas</span><b class="pos">{{ sum().inc | brl }}</b>
                             </div>
                             <div>
-                                <span>Saídas</span><b class="neg">{{ -sum().exp | brl }}</b>
+                                <span>Saídas</span><b>{{ -sum().exp | brl }}</b>
                             </div>
                             <div>
                                 <span>Resultado</span
@@ -205,7 +207,7 @@ import { Icon } from '../../shared/ui/icon';
                 }
                 @case ('tags') {
                     <section class="panel reveal">
-                        <p class="muted small" style="margin:0 0 .8rem">Saídas no período por tag; toque para ver os lançamentos</p>
+                        <h2 style="margin-bottom:.8rem">Saídas por tag</h2>
                         <g-rank-bars
                             [items]="tagItems()"
                             [max]="15"
@@ -217,9 +219,9 @@ import { Icon } from '../../shared/ui/icon';
                 @case ('rec') {
                     <section class="panel reveal">
                         <div class="panel-head">
-                            <p class="muted small" style="margin:0">Detectadas nos últimos 6 meses: caem quase todo mês</p>
+                            <p class="muted small" style="margin:0">Caem quase todo mês</p>
                             <div class="rep-total">
-                                <span>Por mês</span><b class="neg">{{ -recTotal() | brl }}</b>
+                                <span>Por mês</span><b>{{ -recTotal() | brl }}</b>
                             </div>
                         </div>
                         <div class="list">
@@ -235,12 +237,9 @@ import { Icon } from '../../shared/ui/icon';
                                     >
                                     <div class="grow">
                                         <div class="title">{{ r.name }}</div>
-                                        <div class="sub">
-                                            {{ store.catById().get(r.category_id ?? '')?.name ?? 'Sem categoria' }} · {{ r.months }} meses ·
-                                            próxima ~{{ r.next | dmy: true }}
-                                        </div>
+                                        <div class="sub">próxima perto de {{ r.next | dmy: true }}</div>
                                     </div>
-                                    <span class="amt neg" [title]="r.stable ? 'Valor fixo' : 'Valor varia: mediana dos meses'"
+                                    <span class="amt" [title]="r.stable ? 'Valor fixo' : 'Valor varia: mediana dos meses'"
                                         >{{ r.stable ? '' : '≈ ' }}{{ -r.amount | brl }}</span
                                     >
                                 </div>
@@ -288,6 +287,7 @@ export class Reports {
     ] as const;
     tab = signal<'cat' | 'bal' | 'tags' | 'rec'>('cat');
     catKind = signal<'exp' | 'inc'>('exp');
+    allCats = signal(false);
     /** categoria aberta no relatório: lançamentos dela no período, do maior valor para o menor (Organizze) */
     openedCat = signal('');
     private fetchedCatTx = signal<Tx[]>([]);
@@ -342,7 +342,7 @@ export class Reports {
         (this.catKind() === 'exp' ? this.expenses() : this.incomes()).filter((c) => c.value > 0).sort((a, b) => b.value - a.value),
     );
     catTotal = computed(() => this.catItems().reduce((s, c) => s + c.value, 0));
-    pct = (v: number) => (this.catTotal() ? Math.round((v / this.catTotal()) * 1000) / 10 : 0);
+    pct = (v: number) => (this.catTotal() ? Math.round((v / this.catTotal()) * 100) : 0);
     monthTitle = computed(() => monthLabel(this.to() + '-01'));
     /** setas do mês (período "Mês") */
     go(n: number) {

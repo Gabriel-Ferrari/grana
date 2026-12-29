@@ -12,7 +12,7 @@ const ok = (n, c, x = '') => console.log(`${c ? '✅' : '❌'} ${n}${x ? ' — '
   await page.waitForTimeout(2500);
   await page.goto(URL + '/lancamentos?m=2026-10'); await page.waitForTimeout(2000);
   const row = page.locator('.panel .item', { hasText: 'Bilhete' }).first();
-  const orig = (await row.locator('.sub').innerText()).split('·')[0].trim();
+  const orig = (await row.locator('.sub').innerText()).split('·')[1].trim();
   const pick = async (cat) => {
     await row.click(); await page.waitForTimeout(700);
     await page.locator('.drawer .tx-row', { hasText: 'Categoria' }).locator('.frow').click(); await page.waitForTimeout(300);
@@ -30,7 +30,7 @@ const ok = (n, c, x = '') => console.log(`${c ? '✅' : '❌'} ${n}${x ? ' — '
   ok('aplicou a todos do mês', subs.every((s) => s.includes('Lazer')), subs.join(' ; ').replace(/\n/g,' '));
   await page.locator('.toast button', { hasText: 'Desfazer' }).click(); await page.waitForTimeout(1800);
   const subs2 = await bilhetes.locator('.sub').allInnerTexts();
-  ok('desfazer volta os outros', subs2.filter((s) => s.includes(orig)).length === subs2.length - 1, subs2.map((s) => s.split('·')[0].trim()).join(', '));
+  ok('desfazer volta os outros', subs2.filter((s) => s.includes(orig)).length === subs2.length - 1, subs2.map((s) => s.split('·')[1].trim()).join(', '));
   const t3 = await pick(orig); // volta o primeiro: deve oferecer? (os outros já estão em orig → não oferece)
   ok('volta original sem oferta redundante', !/Aplicar/.test(t3), t3.replace(/\n/g, ' '));
   console.log('erros console:', errs);

@@ -84,10 +84,12 @@ const MEUPLUGGY = 200; // id do conector MeuPluggy (Open Finance gratuito para u
                         <g-bank [name]="c.name" [institution]="c.institution" [fallback]="c.card ? 'credit_card' : 'account_balance'" />
                         <div class="grow">
                             <div class="title">{{ c.name }}{{ c.due ? ' · fatura ' + (c.due | dmy: true) : '' }}</div>
-                            <div class="sub">
-                                <span>banco {{ c.bank | brl }}</span
-                                ><i>·</i><span>grana {{ c.grana | brl }}</span>
-                            </div>
+                            @if (c.diff) {
+                                <div class="sub">
+                                    <span>banco {{ c.bank | brl }}</span
+                                    ><i>·</i><span>grana {{ c.grana | brl }}</span>
+                                </div>
+                            }
                         </div>
                         @if (c.diff) {
                             <div class="of-diff">
@@ -145,36 +147,55 @@ const MEUPLUGGY = 200; // id do conector MeuPluggy (Open Finance gratuito para u
                 @if (it.error) {
                     <p class="neg small" style="margin:.5rem 0 0">{{ it.error }}</p>
                 }
-                @for (a of accountsOf(it.id); track a.id) {
-                    <div class="of-acc">
-                        <g-bank [name]="a.name" [fallback]="a.type === 'CREDIT' ? 'credit_card' : 'account_balance'" />
-                        <div class="grow">
-                            <div class="of-acc-name">{{ a.name }}</div>
-                            <div class="muted small">
-                                {{ a.type === 'CREDIT' ? 'cartão' : a.subtype === 'SAVINGS_ACCOUNT' ? 'poupança' : 'conta'
-                                }}{{ a.number ? ' · ' + a.number : '' }} · {{ a.type === 'CREDIT' ? 'usado' : 'saldo' }}
-                                {{ a.balance | brl }}
+                @let accs = accountsOf(it.id);
+                @if (accs.length) {
+                    <!-- depois de ligada, a conta só interessa para mudar: abre sozinho enquanto falta escolher alguma -->
+                    <details class="more" [open]="unmapped(accs) > 0">
+                        <summary>
+                            {{
+                                unmapped(accs)
+                                    ? 'Falta escolher onde lançar'
+                                    : accs.length > 1
+                                      ? accs.length + ' contas ligadas'
+                                      : '1 conta ligada'
+                            }}<g-icon name="expand_more" [size]="18" class="chev" />
+                        </summary>
+                        @for (a of accs; track a.id) {
+                            <div class="of-acc">
+                                <g-bank [name]="a.name" [fallback]="a.type === 'CREDIT' ? 'credit_card' : 'account_balance'" />
+                                <div class="grow">
+                                    <div class="of-acc-name">{{ a.name }}</div>
+                                    <div class="muted small">
+                                        {{ a.type === 'CREDIT' ? 'cartão' : a.subtype === 'SAVINGS_ACCOUNT' ? 'poupança' : 'conta'
+                                        }}{{ a.number ? ' · ' + a.number : '' }} · {{ a.type === 'CREDIT' ? 'usado' : 'saldo' }}
+                                        {{ a.balance | brl }}
+                                    </div>
+                                </div>
+                                <select
+                                    [ngModel]="target(a)"
+                                    (ngModelChange)="map(a, $event)"
+                                    [attr.aria-label]="'Lançar ' + a.name + ' em'"
+                                >
+                                    <option value="">Escolher onde lançar…</option>
+                                    <option value="ignore">Não sincronizar</option>
+                                    @if (a.type === 'CREDIT') {
+                                        <optgroup label="Cartões">
+                                            @for (c of store.cards(); track c.id) {
+                                                <option [value]="'c:' + c.id">{{ c.name }}</option>
+                                            }
+                                        </optgroup>
+                                    } @else {
+                                        <optgroup label="Contas">
+                                            @for (x of store.accounts(); track x.id) {
+                                                <option [value]="'a:' + x.id">{{ x.name }}</option>
+                                            }
+                                        </optgroup>
+                                    }
+                                </select>
                             </div>
-                        </div>
-                        <select [ngModel]="target(a)" (ngModelChange)="map(a, $event)" [attr.aria-label]="'Lançar ' + a.name + ' em'">
-                            <option value="">Escolher onde lançar…</option>
-                            <option value="ignore">Não sincronizar</option>
-                            @if (a.type === 'CREDIT') {
-                                <optgroup label="Cartões">
-                                    @for (c of store.cards(); track c.id) {
-                                        <option [value]="'c:' + c.id">{{ c.name }}</option>
-                                    }
-                                </optgroup>
-                            } @else {
-                                <optgroup label="Contas">
-                                    @for (x of store.accounts(); track x.id) {
-                                        <option [value]="'a:' + x.id">{{ x.name }}</option>
-                                    }
-                                </optgroup>
-                            }
-                        </select>
-                    </div>
-                } @empty {
+                        }
+                    </details>
+                } @else {
                     <p class="muted small" style="margin:.6rem 0 0">As contas aparecem depois da primeira sincronização.</p>
                 }
             </div>
@@ -385,6 +406,7 @@ export class OpenFinance {
     items = signal<PItem[]>([]);
     accounts = signal<PAccount[]>([]);
     accountsOf = (item: string) => this.accounts().filter((a) => a.item_id === item);
+    unmapped = (accs: PAccount[]) => accs.filter((a) => !this.target(a)).length;
     target = (a: PAccount) => (a.ignored ? 'ignore' : a.card_id ? 'c:' + a.card_id : a.account_id ? 'a:' + a.account_id : '');
     statusLabel = (it: PItem) =>
         (

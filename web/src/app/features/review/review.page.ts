@@ -1,19 +1,18 @@
 import { Component, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
-import { BrlPipe, DmyPipe, Store, Tx, catIcon, must, sb, swr } from '../../core';
+import { BrlPipe, Store, Tx, catIcon, must, sb, swr } from '../../core';
 import { ChipOption, ChipSelect } from '../../shared/ui/fields';
 import { Icon } from '../../shared/ui/icon';
 import { Skeleton } from '../../shared/ui/skeleton';
 
 /** Lançamentos que chegaram sozinhos (notificação / Open Finance) esperando conferência — como a tela do Organizze. */
 @Component({
-    imports: [BrlPipe, DmyPipe, Icon, ChipSelect, Skeleton],
+    imports: [BrlPipe, Icon, ChipSelect, Skeleton],
     template: `
         <div class="page-title reveal">
             <div>
                 <h1>Para revisar</h1>
                 <p class="muted" style="margin:.2rem 0 0">
-                    Chegaram sozinhos pela notificação do celular ou pelo banco. Toque para editar tudo; troque a categoria ali mesmo;
-                    aprove quando estiver certo. Segure (ou toque no ícone) para selecionar vários.
+                    Confira a categoria e aprove. Toque para editar, segure para selecionar vários.
                 </p>
             </div>
             @if (items().length > 1) {
@@ -26,8 +25,10 @@ import { Skeleton } from '../../shared/ui/skeleton';
         <section class="panel reveal" [class.loading]="loading()">
             @for (g of groups(); track g.date) {
                 <div class="day">
-                    <span>{{ g.label }}</span
-                    ><span class="num">{{ g.sum | brl }}</span>
+                    <span>{{ g.label }}</span>
+                    @if (g.items.length > 1) {
+                        <span class="num">{{ g.sum | brl }}</span>
+                    }
                 </div>
                 <div class="list">
                     @for (t of g.items; track t.id) {
@@ -59,7 +60,7 @@ import { Skeleton } from '../../shared/ui/skeleton';
                                 <div class="title">{{ t.description }}</div>
                                 <div class="sub">
                                     <g-icon [name]="t.card_id ? 'credit_card' : 'account_balance'" [size]="14" />
-                                    {{ store.originName().get(t.account_id ?? t.card_id ?? '') }} · {{ t.date | dmy: true }} ·
+                                    {{ store.originName().get(t.account_id ?? t.card_id ?? '') }} ·
                                     {{ t.source === 'openfinance' ? 'banco' : t.source === 'notification' ? 'notificação' : 'manual' }}
                                 </div>
                                 @if (t.notes) {
@@ -81,7 +82,7 @@ import { Skeleton } from '../../shared/ui/skeleton';
                                 </div>
                             </div>
                             <div class="rev-side">
-                                <span class="amt" [class.pos]="t.amount > 0" [class.neg]="t.amount < 0">{{ t.amount | brl }}</span>
+                                <span class="amt" [class.pos]="t.amount > 0">{{ t.amount | brl }}</span>
                                 <button
                                     class="btn rev-ok"
                                     (click)="$event.stopPropagation(); approve(t)"
