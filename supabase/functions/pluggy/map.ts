@@ -60,17 +60,19 @@ export function toRow(
         invoices: { invoice_date: string }[];
         /** corrente e poupança ligadas na mesma conta do grana: a baixa automática entre elas se anula, não lança */
         skipInternal?: boolean;
-        /** compras PENDENTES do cartão a partir desta data (YYYY-MM-DD) entram: são a fatura aberta. Mais antigas são lixo do banco. */
+        /** PENDENTES a partir desta data (YYYY-MM-DD) entram: fatura aberta do cartão, compra que a conta já descontou. Mais antigas são lixo do banco. */
         pendingSince?: string;
+        /** na conta, pendente com data futura é pagamento agendado: o dinheiro ainda não saiu, não entra */
+        pendingUntil?: string;
     },
 ): Row | null {
     const pending = t.status === 'PENDING';
-    if (pending && !(ctx.card_id && ctx.pendingSince && brDate(t.date) >= ctx.pendingSince)) return null;
+    const date = brDate(t.date);
+    if (pending && !(ctx.pendingSince && date >= ctx.pendingSince && date <= (ctx.pendingUntil ?? date))) return null;
     const cents = Math.round(Math.abs(t.amount) * 100);
     if (!cents) return null;
     const amount = t.type === 'CREDIT' ? cents : -cents;
     const desc = (t.merchant?.businessName || t.merchant?.name || t.description || t.descriptionRaw || 'Lançamento').trim().slice(0, 120);
-    const date = brDate(t.date);
     // no cartão, "pagamento recebido" é a quitação da fatura: o lado da conta já registra
     if (ctx.card_id && t.type === 'CREDIT' && (FATURA.test(t.description) || CARD_PAY.test(t.description))) return null;
     // na conta, pagamento de fatura vira pagamento do cartão (não conta como gasto em dobro)
@@ -161,18 +163,21 @@ export function reconcile<R extends { amount: number; date: string; ext_id: stri
 /** Pendentes do grana que sumiram da Pluggy, contra tudo o que o banco já confirmou (não só os últimos dias: o banco data a
  *  parcela pela compra original e o grana pelo mês dela).
  *  - confirmado: recebe o ext_id novo; - parcela sem par: fica, solta do banco (a próxima sincronização junta);
- *  - o resto foi cancelado ou confirmado com outro valor: sai do cartão. */
-export function stalePending<R extends Parameters<typeof reconcile>[1][number]>(
+ *  - keepOwn: o que a pessoa lançou (ou veio da notificação) também fica, solto do banco;
+ *  - o resto foi cancelado ou confirmado com outro valor: sai. */
+export function stalePending<R extends Parameters<typeof reconcile>[1][number] & { source?: string }>(
     stale: R[],
     posted: Parameters<typeof reconcile>[0],
     known: R[],
+    keepOwn = false,
 ) {
     const { merges } = reconcile(posted, [...stale, ...known]);
     const left = stale.filter((s) => !merges.some((m) => m.id === s.id));
+    const keeps = (s: R) => !!s.installments || (keepOwn && s.source !== 'openfinance');
     return {
         merges,
-        keep: left.filter((s) => s.installments).map((s) => s.id),
-        drop: left.filter((s) => !s.installments).map((s) => s.id),
+        keep: left.filter(keeps).map((s) => s.id),
+        drop: left.filter((s) => !keeps(s)).map((s) => s.id),
     };
 }
 

@@ -110,10 +110,25 @@ test('cartão: pendente recente entra (ext pending), antigo não; pagamento ante
         'pluggy:pending:pe1',
     );
     assert.equal(toRow(tx({ id: 'pe2', status: 'PENDING', date: '2026-07-24T15:00:00.000Z' }), ctx), null);
-    assert.equal(toRow(tx({ id: 'pe3', status: 'PENDING' }), ctxAcc), null); // na conta, pendente continua fora
     assert.equal(toRow(tx({ type: 'CREDIT', description: 'PAGTO ANTECIPADO PIX' }), ctx), null);
     assert.equal(toRow(tx({ type: 'CREDIT', description: 'PAGAMENTO-BOLETO BANCARIO' }), ctx), null);
     assert.ok(toRow(tx({ type: 'CREDIT', description: 'CREDITO NA FATURA COOPERA', amount: 17.16 }), ctx)!.amount > 0);
+});
+
+test('conta: compra pendente entra (o banco já descontou); pagamento agendado para depois, não', () => {
+    const ctx = { ...ctxAcc, pendingSince: '2026-11-15', pendingUntil: '2026-12-29' };
+    const pe = (date: string) => toRow(tx({ id: 'c1', status: 'PENDING', date: date + 'T15:00:00.000Z' }), ctx);
+    assert.equal(pe('2026-12-29')!.ext_id, 'pluggy:pending:c1');
+    assert.equal(pe('2026-12-29')!.account_id, 'acc');
+    assert.equal(pe('2027-01-05'), null);
+    assert.equal(pe('2026-11-14'), null);
+});
+
+test('conta: pendente que sumiu sai, mas o que a pessoa lançou fica solto do banco', () => {
+    const s = (id: string, source: string) => ({ id, source, amount: -100, date: '2026-12-20', ext_id: 'pluggy:pending:' + id });
+    const stale = [s('banco', 'openfinance'), s('meu', 'manual')];
+    assert.deepEqual(stalePending(stale, [], [], true), { merges: [], keep: ['meu'], drop: ['banco'] });
+    assert.deepEqual(stalePending(stale, [], []).drop, ['banco', 'meu']); // cartão: como antes
 });
 
 test('pendente confirmado pelo banco com id novo: junta, não duplica', () => {

@@ -3,7 +3,7 @@
 //   { action: 'sync', all?: true }   -> sincroniza contas e transações (all = todos os usuários; só service_role)
 // Segredos: PLUGGY_CLIENT_ID, PLUGGY_CLIENT_SECRET (supabase secrets set).
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { billMoves, billTotals, mapCategory, orphanCutoff, reconcile, stalePending, toRow, type PluggyTx } from './map.ts';
+import { billMoves, billTotals, mapCategory, orphanCutoff, reconcile, stalePending, toRow, type PluggyTx, type Row } from './map.ts';
 
 const PLUGGY = 'https://api.pluggy.ai';
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -27,10 +27,35 @@ const pget = async (key: string, path: string) => {
 };
 const brDate = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
+/** pendente que sumiu da Pluggy: junta com o confirmado; cancelado (ou confirmado com outro valor) sai.
+ *  Depois do reconcile, que já juntou o pendente confirmado com o mesmo valor. */
+async function settlePending(col: 'card_id' | 'account_id', id: string, live: string[], posted: Row[], from: string) {
+    const cols = 'id, amount, date, ext_id, installment, installments, source';
+    let q = db.from('transactions').select(cols).eq(col, id).like('ext_id', 'pluggy:pending:%').gte('date', from);
+    if (live.length) q = q.not('ext_id', 'in', `(${live.map((l) => `"pluggy:pending:${l}"`).join(',')})`);
+    const { data: stale, error } = await q;
+    if (error) throw new Error(error.message);
+    if (!stale.length) return 0;
+    const { data: known, error: e1 } = await db
+        .from('transactions')
+        .select(cols)
+        .eq(col, id)
+        .like('ext_id', 'pluggy:%')
+        .not('ext_id', 'like', 'pluggy:pending:%');
+    if (e1) throw new Error(e1.message);
+    const { merges, keep, drop } = stalePending(stale, posted, known, col === 'account_id');
+    for (const mg of merges) await db.from('transactions').update({ ext_id: mg.ext_id }).eq('id', mg.id);
+    if (keep.length) await db.from('transactions').update({ ext_id: null }).in('id', keep);
+    if (drop.length) await db.from('transactions').delete().in('id', drop);
+    return merges.length;
+}
+
 async function syncUser(user_id: string, key: string) {
     const out = { items: 0, accounts: 0, inserted: 0, merged: 0, skipped: 0, errors: [] as string[] };
     const { data: items } = await db.from('pluggy_items').select('*').eq('user_id', user_id);
     const { data: cats } = await db.from('categories').select('id, name, kind').eq('user_id', user_id);
+    // corrente e poupança podem cair na mesma conta do grana: o pendente que sumiu só se sabe depois de buscar todas
+    const seen = new Map<string, { live: string[]; posted: Row[]; from: string; whole: boolean }>();
 
     for (const it of items ?? []) {
         out.items++;
@@ -100,6 +125,7 @@ async function syncUser(user_id: string, key: string) {
                                 invoices,
                                 skipInternal: shared.has(m.account_id),
                                 pendingSince: brDate(new Date(Date.now() - 45 * 864e5).toISOString()),
+                                pendingUntil: m.account_id ? today : undefined,
                             }),
                         )
                         .filter((r): r is NonNullable<typeof r> => !!r);
@@ -192,34 +218,20 @@ async function syncUser(user_id: string, key: string) {
                         if (checks.length) await db.from('invoice_checks').upsert(checks, { onConflict: 'card_id,invoice_date' });
                     }
                 }
-                // pendente que sumiu da Pluggy: junta com o confirmado; cancelado (ou confirmado com outro valor) sai do cartão.
-                // Depois do reconcile, que já juntou o pendente confirmado com o mesmo valor. Busca incompleta (path): não dá para saber.
+                const live = txs.filter((t) => t.status === 'PENDING').map((t) => t.id);
+                const posted = toRows(txs.filter((t) => t.status !== 'PENDING'));
+                if (m.account_id) {
+                    const s = seen.get(m.account_id);
+                    seen.set(m.account_id, {
+                        live: [...(s?.live ?? []), ...live],
+                        posted: [...(s?.posted ?? []), ...posted],
+                        from: s && s.from > from ? s.from : from,
+                        whole: !path && (s?.whole ?? true),
+                    });
+                }
+                // busca incompleta (path): não dá para saber o que sumiu
                 if (m.card_id && !path) {
-                    const live = txs.filter((t) => t.status === 'PENDING').map((t) => `"pluggy:pending:${t.id}"`);
-                    const cols = 'id, amount, date, ext_id, installment, installments';
-                    let q = db
-                        .from('transactions')
-                        .select(cols)
-                        .eq('card_id', m.card_id)
-                        .like('ext_id', 'pluggy:pending:%')
-                        .gte('date', from);
-                    if (live.length) q = q.not('ext_id', 'in', `(${live.join(',')})`);
-                    const { data: stale, error } = await q;
-                    if (error) throw new Error(error.message);
-                    if (stale.length) {
-                        const { data: known, error: e1 } = await db
-                            .from('transactions')
-                            .select(cols)
-                            .eq('card_id', m.card_id)
-                            .like('ext_id', 'pluggy:%')
-                            .not('ext_id', 'like', 'pluggy:pending:%');
-                        if (e1) throw new Error(e1.message);
-                        const { merges, keep, drop } = stalePending(stale, toRows(txs.filter((t) => t.status !== 'PENDING')), known);
-                        for (const mg of merges) await db.from('transactions').update({ ext_id: mg.ext_id }).eq('id', mg.id);
-                        if (keep.length) await db.from('transactions').update({ ext_id: null }).in('id', keep);
-                        if (drop.length) await db.from('transactions').delete().in('id', drop);
-                        out.merged += merges.length;
-                    }
+                    out.merged += await settlePending('card_id', m.card_id, live, posted, from);
                     // compra da notificação que o banco não lançou (Uber/99 cancelado): sai do cartão e da revisão.
                     // Só a que ninguém aprovou e à vista (parcelada some só a 1ª linha). Depois do reconcile, que já juntou as que o banco lançou.
                     const cut = orphanCutoff(txs, today);
@@ -245,6 +257,16 @@ async function syncUser(user_id: string, key: string) {
             await db.from('pluggy_items').update({ error: msg }).eq('id', it.id);
         }
     }
+    // banco com erro não mandou os pendentes dele: não dá para saber o que sumiu
+    if (!out.errors.length)
+        for (const [id, s] of seen) {
+            if (!s.whole) continue;
+            try {
+                out.merged += await settlePending('account_id', id, s.live, s.posted, s.from);
+            } catch (e) {
+                out.errors.push((e as Error).message);
+            }
+        }
     return out;
 }
 
