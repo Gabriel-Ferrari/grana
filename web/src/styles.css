@@ -2280,9 +2280,23 @@ tx-form.closing .drawer {
     .of-acc > select {
         flex: 1 1 100%;
     }
+    .of-head > .row {
+        gap: 0.4rem;
+    }
     .of-head > .row > .btn {
-        flex-basis: 0;
-        padding-inline: 0.6rem;
+        flex-basis: auto;
+        padding-inline: 0.5rem;
+        font-size: 0.86rem;
+    }
+    /* um valor por linha */
+    .of-check .sub > span {
+        display: block;
+    }
+    .of-check .sub > i {
+        display: none;
+    }
+    .of-check .of-diff .amt {
+        font-size: 0.84rem;
     }
     .of-diff {
         flex-direction: column;

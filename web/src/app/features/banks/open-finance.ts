@@ -84,7 +84,10 @@ const MEUPLUGGY = 200; // id do conector MeuPluggy (Open Finance gratuito para u
                         <g-bank [name]="c.name" [institution]="c.institution" [fallback]="c.card ? 'credit_card' : 'account_balance'" />
                         <div class="grow">
                             <div class="title">{{ c.name }}{{ c.due ? ' · fatura ' + (c.due | dmy: true) : '' }}</div>
-                            <div class="sub">banco {{ c.bank | brl }} · grana {{ c.grana | brl }}</div>
+                            <div class="sub">
+                                <span>banco {{ c.bank | brl }}</span
+                                ><i>·</i><span>grana {{ c.grana | brl }}</span>
+                            </div>
                         </div>
                         @if (c.diff) {
                             <div class="of-diff">
