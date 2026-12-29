@@ -2686,6 +2686,16 @@ details.guide code {
     background: currentColor;
     animation: fade 0.25s;
 }
+@media (max-width: 460px) {
+    /* as três abas e o fechar cabem em 360 px */
+    .tx-tabs {
+        gap: 0;
+    }
+    .tx-tabs button {
+        padding-inline: 0.35rem;
+        font-size: 0.94rem;
+    }
+}
 .tx-title {
     font-size: 1.05rem;
 }
@@ -3954,11 +3964,17 @@ body:has(.sel-bar) .toast {
 }
 
 /* sugestões de descrição */
+.tx-desc {
+    position: relative;
+    flex: none;
+}
 .desc-hints {
+    position: absolute;
+    z-index: 6;
+    inset: calc(100% + 0.3rem) 0 auto;
     display: flex;
-    flex: none; /* o corpo do formulário é flex: sem isto a lista era espremida a 2px */
     flex-direction: column;
-    margin: -0.3rem 0 0.4rem;
+    box-shadow: var(--shadow);
     border: 1px solid var(--line);
     border-radius: 14px;
     overflow: hidden;
@@ -4983,10 +4999,12 @@ body:has(.sel-bar) .toast {
     .kb .drawer.tx .tx-amount {
         margin-top: 0;
     }
-    .kb .drawer.tx .tx-body > .tx-row:first-child {
+    .kb .drawer.tx .tx-body > .tx-row:first-child,
+    .kb .drawer.tx .tx-desc .tx-row {
         padding-top: 0.5rem;
     }
-    .kb .drawer.tx .tx-body > .tx-row:first-child .lbl {
+    .kb .drawer.tx .tx-body > .tx-row:first-child .lbl,
+    .kb .drawer.tx .tx-desc .lbl {
         display: none;
     }
     .kb .drawer.tx .tx-amount .money-input {

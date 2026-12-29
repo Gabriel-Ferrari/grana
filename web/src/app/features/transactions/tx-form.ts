@@ -138,43 +138,50 @@ const NEW_TX: Omit<Tx, 'id' | 'description' | 'amount' | 'date'> = {
             <div class="body tx-body" (pointerdown)="keypad.set(false)">
                 @if (kind() !== 'transfer') {
                     @if (!inv()) {
-                        <label class="tx-row"
-                            ><span class="lbl">Descrição</span>
-                            <span class="tx-val"
-                                ><g-icon name="edit" class="muted" /><input
-                                    #desc
-                                    class="bare"
-                                    name="d"
-                                    [(ngModel)]="f.description"
-                                    (ngModelChange)="suggestSoon()"
-                                    required
-                                    placeholder="Adicione a descrição"
-                                    autocomplete="off"
-                            /></span>
-                        </label>
-                        @if (descHints().length) {
-                            <!-- descrições já usadas (Organizze): toque preenche descrição e categoria -->
-                            <div class="desc-hints" role="listbox" aria-label="Descrições usadas antes">
-                                @for (h of descHints(); track h.description) {
-                                    <button type="button" role="option" aria-selected="false" (click)="useDesc(h)">
-                                        <span class="ms">history</span><b>{{ h.description }}</b>
-                                        @if (store.catById().get(h.category_id ?? ''); as c) {
-                                            <span class="muted">{{ c.name }}</span>
-                                        }
-                                    </button>
-                                }
-                            </div>
-                        }
-                        @if (hints().length && !f.category_id) {
-                            <div class="suggest-row">
-                                <g-icon name="auto_awesome" [size]="16" />
-                                @for (h of hints(); track h.id) {
-                                    <button type="button" class="suggest" (click)="f.category_id = h.id; hints.set([])">
-                                        {{ h.name }}
-                                    </button>
-                                }
-                            </div>
-                        }
+                        <div class="tx-desc" (focusout)="leaveDesc($event)">
+                            <label class="tx-row"
+                                ><span class="lbl">Descrição</span>
+                                <span class="tx-val"
+                                    ><g-icon name="edit" class="muted" /><input
+                                        #desc
+                                        class="bare"
+                                        name="d"
+                                        [(ngModel)]="f.description"
+                                        (ngModelChange)="suggestSoon()"
+                                        required
+                                        placeholder="Adicione a descrição"
+                                        autocomplete="off"
+                                /></span>
+                            </label>
+                            @if (hints().length && !f.category_id) {
+                                <div class="suggest-row">
+                                    <g-icon name="auto_awesome" [size]="16" />
+                                    @for (h of hints(); track h.id) {
+                                        <button type="button" class="suggest" (click)="f.category_id = h.id; hints.set([])">
+                                            {{ h.name }}
+                                        </button>
+                                    }
+                                </div>
+                            }
+                            @if (descHints().length) {
+                                <!-- descrições já usadas (Organizze): toque preenche descrição e categoria. Flutua: abrir e fechar não empurra o resto -->
+                                <div
+                                    class="desc-hints"
+                                    role="listbox"
+                                    aria-label="Descrições usadas antes"
+                                    (mousedown)="$event.preventDefault()"
+                                >
+                                    @for (h of descHints(); track h.description) {
+                                        <button type="button" role="option" aria-selected="false" (click)="useDesc(h)">
+                                            <span class="ms">history</span><b>{{ h.description }}</b>
+                                            @if (store.catById().get(h.category_id ?? ''); as c) {
+                                                <span class="muted">{{ c.name }}</span>
+                                            }
+                                        </button>
+                                    }
+                                </div>
+                            }
+                        </div>
                         <div class="tx-row">
                             <span class="lbl">Categoria</span>
                             <g-chip-select
@@ -676,6 +683,10 @@ export class TxForm implements OnInit {
         this.descHints.set([]);
         this.hints.set([]);
     }
+    /** saiu da descrição (sem ser para a própria lista): fecha a lista */
+    leaveDesc(e: FocusEvent) {
+        if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) this.descHints.set([]);
+    }
     private async loadDescHints(desc: string) {
         if (this.draft().id || desc.length < 2) return this.descHints.set([]);
         const pr = suggestPrefs();
@@ -691,6 +702,8 @@ export class TxForm implements OnInit {
             q = o.card_id ? q.eq('card_id', o.card_id) : o.account_id ? q.eq('account_id', o.account_id) : q;
         }
         const { data } = await q.order('date', { ascending: false }).limit(120);
+        // resposta atrasada: já escreveu outra coisa ou saiu do campo
+        if (desc !== this.f.description.trim() || document.activeElement !== this.desc()?.nativeElement) return;
         // mais usadas primeiro; a mesma descrição (sem espaço/caixa) conta uma vez, com a categoria mais recente
         const seen = new Map<string, { description: string; category_id: string | null; n: number }>();
         for (const r of (data ?? []) as { description: string; category_id: string | null }[]) {
