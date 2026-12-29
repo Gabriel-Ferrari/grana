@@ -1,8 +1,9 @@
-import { Component, effect, inject, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { env } from '../../../env';
-import { BrlPipe, Store, must, notify, sb } from '../../core';
+import { BrlPipe, Store, ask, edits, must, notify, sb, swr } from '../../core';
 import { Icon } from '../../shared/ui/icon';
+import { Skeleton } from '../../shared/ui/skeleton';
 import { BankLogo, bankByPackage, bankName } from '../../shared/banks';
 
 interface Notif {
@@ -23,9 +24,20 @@ interface Device {
 }
 
 @Component({
-    imports: [BrlPipe, DatePipe, Icon, BankLogo],
+    imports: [BrlPipe, DatePipe, Icon, BankLogo, Skeleton],
     template: `
         <div class="page-title reveal"><h1>Notificações</h1></div>
+
+        @if (!loading() && !devices().length && last(); as l) {
+            <div class="notice reveal" role="alert">
+                <g-icon name="warning" [size]="20" />
+                <div class="grow">
+                    <b>Nenhum celular conectado</b>
+                    As compras pararam de chegar pelas notificações. A última foi em {{ l | date: 'dd/MM HH:mm' }}.
+                </div>
+                <button class="btn" (click)="addDevice()">Conectar</button>
+            </div>
+        }
 
         <section class="panel reveal">
             <div class="panel-head">
@@ -59,12 +71,17 @@ interface Device {
                         </div>
                     </div>
                 } @empty {
-                    <div class="empty-state">
-                        <g-icon name="check_circle" [fill]="true" />
-                        <div>
-                            <b>Nada para revisar</b>O que o coletor entende vira lançamento sozinho; só aparece aqui o que precisar de você.
+                    @if (loading()) {
+                        <g-skeleton [rows]="2" />
+                    } @else {
+                        <div class="empty-state">
+                            <g-icon name="check_circle" [fill]="true" />
+                            <div>
+                                <b>Nada para revisar</b>O que o coletor entende vira lançamento sozinho; só aparece aqui o que precisar de
+                                você.
+                            </div>
                         </div>
-                    </div>
+                    }
                 }
             </div>
         </section>
@@ -104,7 +121,12 @@ interface Device {
                         }
                     </div>
                 } @empty {
-                    <p class="muted">Ainda nada.</p>
+                    @if (!loading()) {
+                        <div class="empty-state">
+                            <g-icon name="notifications" />
+                            <div><b>Ainda nada</b>O que chegar do celular aparece aqui.</div>
+                        </div>
+                    }
                 }
             </div>
         </section>
@@ -130,13 +152,15 @@ interface Device {
                         </div>
                     </div>
                 } @empty {
-                    <div class="empty-state">
-                        <g-icon name="smartphone" />
-                        <div>
-                            <b>Nenhum celular</b>Toque em “Conectar celular” e depois em “Configurar no app” <i>no próprio celular</i> com o
-                            app grana instalado.
+                    @if (!loading()) {
+                        <div class="empty-state">
+                            <g-icon name="smartphone" />
+                            <div>
+                                <b>Nenhum celular</b>Toque em “Conectar celular” e depois em “Configurar no app”
+                                <i>no próprio celular</i> com o app grana instalado.
+                            </div>
                         </div>
-                    </div>
+                    }
                 }
             </div>
             <p class="muted small">
@@ -148,7 +172,17 @@ interface Device {
 export class Inbox {
     store = inject(Store);
     endpoint = env.supabaseUrl + '/functions/v1/ingest';
-    pending = signal<Notif[]>([]);
+    private fetched = signal<Notif[]>([]);
+    /** sem as que acabaram de ser lançadas ou ignoradas */
+    pending = computed(() => this.fetched().filter((n) => edits().get(n.id) !== null));
+    loading = signal(true);
+    /** quando chegou a última: sem celular conectado, avisa que parou */
+    last = computed(() =>
+        [...this.fetched(), ...this.recent()]
+            .map((n) => n.posted_at)
+            .sort()
+            .at(-1),
+    );
     recent = signal<Notif[]>([]);
     devices = signal<Device[]>([]);
     bank = bankName;
@@ -163,14 +197,21 @@ export class Inbox {
     }
 
     async fetch() {
-        const [p, r, d] = await Promise.all([
-            must(sb.from('notifications').select('*').eq('status', 'pending').order('posted_at', { ascending: false })),
-            must(sb.from('notifications').select('*').neq('status', 'pending').order('posted_at', { ascending: false }).limit(20)),
-            must(sb.from('devices').select('*').order('created_at')),
-        ]);
-        this.pending.set(p as Notif[]);
-        this.recent.set(r as Notif[]);
-        this.devices.set(d as Device[]);
+        await swr(
+            'inbox',
+            () =>
+                Promise.all([
+                    must(sb.from('notifications').select('*').eq('status', 'pending').order('posted_at', { ascending: false })),
+                    must(sb.from('notifications').select('*').neq('status', 'pending').order('posted_at', { ascending: false }).limit(20)),
+                    must(sb.from('devices').select('*').order('created_at')),
+                ]),
+            ([p, r, d]) => {
+                this.fetched.set(p as Notif[]);
+                this.recent.set(r as Notif[]);
+                this.devices.set(d as Device[]);
+                this.loading.set(false);
+            },
+        ).catch(() => this.loading.set(false)); // o erro já apareceu
     }
 
     review(n: Notif) {
@@ -187,28 +228,22 @@ export class Inbox {
             },
             async (txId) => {
                 if (!txId) return;
-                this.drop(n);
-                await must(sb.from('notifications').update({ status: 'done', transaction_id: txId }).eq('id', n.id));
-                await this.store.load();
+                await this.store
+                    .commit([[n.id, null]], async () => {
+                        await this.store.saving; // o lançamento precisa existir antes de ligar a notificação a ele
+                        return must(sb.from('notifications').update({ status: 'done', transaction_id: txId }).eq('id', n.id));
+                    })
+                    .catch(() => {}); // o erro já apareceu; a notificação volta à lista
             },
         );
     }
 
-    /** sai da lista na hora (otimista); a gravação e a recarga vêm atrás */
-    private drop(n: Notif) {
-        this.pending.update((l) => l.filter((x) => x.id !== n.id));
-    }
-
     async setStatus(n: Notif, status: string) {
-        if (status === 'ignored') {
-            this.drop(n);
+        if (status === 'ignored')
             notify('Notificação ignorada', { action: { label: 'Desfazer', run: () => this.setStatus(n, 'pending') } });
-        }
-        try {
-            await must(sb.from('notifications').update({ status }).eq('id', n.id));
-        } finally {
-            await this.store.load(); // falhou: a recarga devolve o item à lista
-        }
+        await this.store
+            .commit([[n.id, status === 'ignored' ? null : {}]], () => must(sb.from('notifications').update({ status }).eq('id', n.id)))
+            .catch(() => {}); // o erro já apareceu; o item volta à lista
     }
 
     async addDevice() {
@@ -217,6 +252,12 @@ export class Inbox {
     }
 
     async removeDevice(token: string) {
+        const ok = await ask(
+            'Desconectar este celular?',
+            [{ value: 'sim', label: 'Desconectar', icon: 'delete', danger: true }],
+            'As compras e Pix param de chegar pelas notificações até você conectar de novo.',
+        );
+        if (!ok) return;
         await must(sb.from('devices').delete().eq('token', token));
         this.fetch();
     }

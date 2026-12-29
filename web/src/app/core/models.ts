@@ -66,6 +66,8 @@ export interface Tx {
     source: string;
     attachments: string[];
     reviewed: boolean;
+    /** ausente no que acabou de ser lançado e ainda não voltou do banco */
+    created_at?: string;
 }
 export interface Invoice {
     card_id: string;

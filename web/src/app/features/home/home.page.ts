@@ -1,3 +1,4 @@
+import { DecimalPipe } from '@angular/common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Meter, Pace, RankBars, RankItem } from '../../shared/ui/charts';
@@ -25,8 +26,10 @@ import {
     canAskPush,
     enablePush,
 } from '../../core';
+import { bankSync, bankSyncPct } from '../banks/pluggy';
 import { invoiceStatus } from '../cards/invoice';
 import { Icon } from '../../shared/ui/icon';
+import { Skeleton } from '../../shared/ui/skeleton';
 import { BankLogo, CardArt, bankColor } from '../../shared/banks';
 import { ChipOption, ChipSelect } from '../../shared/ui/fields';
 import { CdkDrag, CdkDragDrop, CdkDragHandle, CdkDropList, moveItemInArray } from '@angular/cdk/drag-drop';
@@ -61,6 +64,7 @@ function loadLayout(): HomeCard[] {
 
 @Component({
     imports: [
+        DecimalPipe,
         BrlPipe,
         DmyPipe,
         RouterLink,
@@ -74,6 +78,7 @@ function loadLayout(): HomeCard[] {
         CdkDropList,
         CdkDrag,
         CdkDragHandle,
+        Skeleton,
     ],
     template: `
         <div class="page-title reveal">
@@ -83,12 +88,13 @@ function loadLayout(): HomeCard[] {
                     {{ hello }}, <em>{{ store.firstName() || 'você' }}</em>
                 </h1>
             </div>
-            @if (store.pending()) {
-                <a
-                    class="chip"
-                    routerLink="/notificacoes"
-                    style="background:color-mix(in oklch,var(--lime) 40%,var(--surface));color:var(--on-lime);border-color:transparent"
-                >
+            @if (syncing(); as s) {
+                <span class="chip" role="status"
+                    ><i class="spinner"></i>Atualizando bancos
+                    <span class="pct" [class.sync-full]="syncPct() === 100" [style.--pct]="syncPct() | number: '1.0-0'"></span
+                ></span>
+            } @else if (store.pending()) {
+                <a class="chip lime" routerLink="/notificacoes">
                     <g-icon name="notifications" [size]="16" [fill]="true" />{{ store.pending() }} para revisar
                 </a>
             }
@@ -387,10 +393,15 @@ function loadLayout(): HomeCard[] {
                                                     <div class="title">Fatura {{ store.originName().get(i.card_id) }}</div>
                                                     <div class="sub">vence {{ i.invoice_date | dmy: true }}</div>
                                                 </div>
-                                                <span class="amt neg">{{ 0 - i.due | brl }}</span>
+                                                <div class="amt-col">
+                                                    <span class="amt neg">{{ 0 - i.due | brl }}</span
+                                                    ><span class="paid-gap"></span>
+                                                </div>
                                             </a>
                                         }
-                                        @if (!bills().length && !invoices().length) {
+                                        @if (loading() && !bills().length && !invoices().length) {
+                                            <g-skeleton [rows]="3" />
+                                        } @else if (!bills().length && !invoices().length) {
                                             <div class="empty-state">
                                                 <g-icon name="check_circle" [fill]="true" />
                                                 <div><b>Tudo em dia</b>Nada vencendo nos próximos 30 dias.</div>
@@ -575,6 +586,8 @@ export class Home {
     canAskPush = canAskPush;
     enablePush = () => enablePush();
     store = inject(Store);
+    syncing = bankSync;
+    syncPct = bankSyncPct;
     router = inject(Router);
     hidden = hidden;
     toggleHidden = toggleHidden;
@@ -604,14 +617,23 @@ export class Home {
     });
     daily = signal<{ day: string; expense: number }[]>([]);
     cats = signal<{ category_id: string | null; expense: number }[]>([]);
-    bills = signal<Tx[]>([]);
+    private fetchedBills = signal<Tx[]>([]);
+    /** a pagar pela conta: atrasados e o próximo mês */
+    bills = computed(() =>
+        this.store
+            .live(this.fetchedBills(), (t) => !t.paid && !!t.account_id && t.amount < 0 && t.date <= addMonths(this.hoje, 1))
+            .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
+    );
     late = signal({ n: 0, sum: 0 });
     lateInvs = computed(() => this.invoices().filter((i) => i.invoice_date < this.hoje));
     lateInvSum = computed(() => -this.lateInvs().reduce((s, i) => s + i.due, 0));
     toBills() {
         document.getElementById('a-pagar')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    review = signal<Tx[]>([]);
+    private fetchedReview = signal<Tx[]>([]);
+    review = computed(() =>
+        this.store.live(this.fetchedReview(), (t) => !t.reviewed).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+    );
     connIssues = signal<{ id: string; connector: string | null; error: string | null }[]>([]);
     catOptions = (t: Tx): ChipOption[] =>
         this.store
@@ -795,7 +817,7 @@ export class Home {
                     must(sb.from('invoices').select('due, paid').gte('invoice_date', this.m).lte('invoice_date', monthEnd(this.m))),
                 ]),
             ([rv, ci, mo, d, c, b, i, l, mi]) => {
-                this.review.set(rv as Tx[]);
+                this.fetchedReview.set(rv as Tx[]);
                 this.connIssues.set(
                     (ci as { id: string; connector: string | null; status: string | null; error: string | null }[]).filter(
                         (x) => x.error || ['LOGIN_ERROR', 'OUTDATED', 'WAITING_USER_INPUT'].includes(x.status ?? ''),
@@ -807,7 +829,7 @@ export class Home {
                 this.month.set({ income: row?.income ?? 0, expense: row?.expense ?? 0 });
                 this.daily.set(d as { day: string; expense: number }[]);
                 this.cats.set(c as { category_id: string | null; expense: number }[]);
-                this.bills.set(b as Tx[]);
+                this.fetchedBills.set(b as Tx[]);
                 this.invoices.set(i as (Invoice & { due: number })[]);
                 const mrows = mi as { due: number; paid: number }[];
                 this.cardsMonth.set({
@@ -825,19 +847,19 @@ export class Home {
     }
 
     setCat(t: Tx, category_id: string) {
-        this.review.update((l) => l.map((x) => (x.id === t.id ? { ...x, category_id: category_id || null } : x)));
         return this.store.setCat(t, category_id);
     }
 
     approve(t: Tx) {
-        this.review.update((l) => l.filter((x) => x.id !== t.id)); // otimista
         return this.store.approve(t);
     }
 
     async pay(t: Tx) {
-        this.bills.update((l) => l.filter((x) => x.id !== t.id)); // otimista
-        await this.store.withUndo(`${t.description} marcada como paga`, { column: 'id', value: t.id }, () =>
-            must(sb.from('transactions').update({ paid: true }).eq('id', t.id)),
+        await this.store.withUndo(
+            `${t.description} marcada como paga`,
+            { column: 'id', value: t.id },
+            () => must(sb.from('transactions').update({ paid: true }).eq('id', t.id)),
+            { paid: true },
         );
     }
 }

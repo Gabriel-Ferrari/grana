@@ -3,7 +3,7 @@
 //   { action: 'sync', all?: true }   -> sincroniza contas e transações (all = todos os usuários; só service_role)
 // Segredos: PLUGGY_CLIENT_ID, PLUGGY_CLIENT_SECRET (supabase secrets set).
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { billMoves, billTotals, mapCategory, orphanCutoff, reconcile, toRow, type PluggyTx } from './map.ts';
+import { billMoves, billTotals, mapCategory, orphanCutoff, reconcile, stalePending, toRow, type PluggyTx, type Row } from './map.ts';
 
 const PLUGGY = 'https://api.pluggy.ai';
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -27,10 +27,35 @@ const pget = async (key: string, path: string) => {
 };
 const brDate = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
+/** pendente que sumiu da Pluggy: junta com o confirmado; cancelado (ou confirmado com outro valor) sai.
+ *  Depois do reconcile, que já juntou o pendente confirmado com o mesmo valor. */
+async function settlePending(col: 'card_id' | 'account_id', id: string, live: string[], posted: Row[], from: string) {
+    const cols = 'id, amount, date, ext_id, installment, installments, source';
+    let q = db.from('transactions').select(cols).eq(col, id).like('ext_id', 'pluggy:pending:%').gte('date', from);
+    if (live.length) q = q.not('ext_id', 'in', `(${live.map((l) => `"pluggy:pending:${l}"`).join(',')})`);
+    const { data: stale, error } = await q;
+    if (error) throw new Error(error.message);
+    if (!stale.length) return 0;
+    const { data: known, error: e1 } = await db
+        .from('transactions')
+        .select(cols)
+        .eq(col, id)
+        .like('ext_id', 'pluggy:%')
+        .not('ext_id', 'like', 'pluggy:pending:%');
+    if (e1) throw new Error(e1.message);
+    const { merges, keep, drop } = stalePending(stale, posted, known, col === 'account_id');
+    for (const mg of merges) await db.from('transactions').update({ ext_id: mg.ext_id }).eq('id', mg.id);
+    if (keep.length) await db.from('transactions').update({ ext_id: null }).in('id', keep);
+    if (drop.length) await db.from('transactions').delete().in('id', drop);
+    return merges.length;
+}
+
 async function syncUser(user_id: string, key: string) {
     const out = { items: 0, accounts: 0, inserted: 0, merged: 0, skipped: 0, errors: [] as string[] };
     const { data: items } = await db.from('pluggy_items').select('*').eq('user_id', user_id);
     const { data: cats } = await db.from('categories').select('id, name, kind').eq('user_id', user_id);
+    // corrente e poupança podem cair na mesma conta do grana: o pendente que sumiu só se sabe depois de buscar todas
+    const seen = new Map<string, { live: string[]; posted: Row[]; from: string; whole: boolean }>();
 
     for (const it of items ?? []) {
         out.items++;
@@ -89,20 +114,22 @@ async function syncUser(user_id: string, key: string) {
                     cardOfItem.length === 1
                         ? ((await db.from('invoices').select('invoice_date').eq('card_id', cardOfItem[0].card_id)).data ?? [])
                         : [];
-                const rows = txs
-                    .filter((t) => brDate(t.date) >= from)
-                    .map((t) =>
-                        toRow(t, {
-                            user_id,
-                            account_id: m.account_id,
-                            card_id: m.card_id,
-                            paysCard: cardOfItem[0]?.card_id ?? null,
-                            invoices,
-                            skipInternal: shared.has(m.account_id),
-                            pendingSince: brDate(new Date(Date.now() - 45 * 864e5).toISOString()),
-                        }),
-                    )
-                    .filter((r): r is NonNullable<typeof r> => !!r);
+                const toRows = (list: PluggyTx[]) =>
+                    list
+                        .map((t) =>
+                            toRow(t, {
+                                user_id,
+                                account_id: m.account_id,
+                                card_id: m.card_id,
+                                paysCard: cardOfItem[0]?.card_id ?? null,
+                                invoices,
+                                skipInternal: shared.has(m.account_id),
+                                pendingSince: brDate(new Date(Date.now() - 45 * 864e5).toISOString()),
+                                pendingUntil: m.account_id ? today : undefined,
+                            }),
+                        )
+                        .filter((r): r is NonNullable<typeof r> => !!r);
+                const rows = toRows(txs.filter((t) => brDate(t.date) >= from));
                 if (rows.length) {
                     // categoria: a última usada com a mesma descrição; senão a categoria da Pluggy traduzida
                     for (const r of rows) {
@@ -159,9 +186,10 @@ async function syncUser(user_id: string, key: string) {
                 // fatura como o banco fechou (billId): corrige as compras da beirada do fechamento
                 if (m.card_id) {
                     const bill = new Map(
-                        txs.filter((t) => t.creditCardMetadata?.billId).map((t) => [`pluggy:${t.id}`, t.creditCardMetadata!.billId!]),
+                        txs.map((t) => [`pluggy:${t.id}`, { bill: t.creditCardMetadata?.billId ?? null, date: brDate(t.date) }]),
                     );
-                    if (bill.size) {
+                    if ([...bill.values()].some((b) => b.bill)) {
+                        const { data: card } = await db.from('cards').select('due_day').eq('id', m.card_id).single();
                         const { data: mine } = await db
                             .from('transactions')
                             .select('id, ext_id, invoice_date')
@@ -169,7 +197,10 @@ async function syncUser(user_id: string, key: string) {
                             .like('ext_id', 'pluggy:%')
                             .gte('date', brDate(new Date(Date.parse(since) - 5 * 864e5).toISOString()));
                         const { moves, invoiceOf } = billMoves(
-                            (mine ?? []).map((r) => ({ id: r.id, invoice_date: r.invoice_date, bill: bill.get(r.ext_id) ?? null })),
+                            (mine ?? []).flatMap((r) =>
+                                bill.has(r.ext_id) ? [{ id: r.id, invoice_date: r.invoice_date, ...bill.get(r.ext_id)! }] : [],
+                            ),
+                            card!.due_day,
                             today,
                         );
                         for (const mv of moves) await db.from('transactions').update({ invoice_date: mv.invoice_date }).eq('id', mv.id);
@@ -187,19 +218,20 @@ async function syncUser(user_id: string, key: string) {
                         if (checks.length) await db.from('invoice_checks').upsert(checks, { onConflict: 'card_id,invoice_date' });
                     }
                 }
-                // pendente que sumiu da Pluggy (cancelado, ou confirmado com outro valor): sai do cartão.
-                // Depois do reconcile, que já juntou o pendente confirmado com o mesmo valor. Busca incompleta (path): não dá para saber.
+                const live = txs.filter((t) => t.status === 'PENDING').map((t) => t.id);
+                const posted = toRows(txs.filter((t) => t.status !== 'PENDING'));
+                if (m.account_id) {
+                    const s = seen.get(m.account_id);
+                    seen.set(m.account_id, {
+                        live: [...(s?.live ?? []), ...live],
+                        posted: [...(s?.posted ?? []), ...posted],
+                        from: s && s.from > from ? s.from : from,
+                        whole: !path && (s?.whole ?? true),
+                    });
+                }
+                // busca incompleta (path): não dá para saber o que sumiu
                 if (m.card_id && !path) {
-                    const live = txs.filter((t) => t.status === 'PENDING').map((t) => `"pluggy:pending:${t.id}"`);
-                    let stale = db
-                        .from('transactions')
-                        .delete()
-                        .eq('card_id', m.card_id)
-                        .like('ext_id', 'pluggy:pending:%')
-                        .gte('date', from);
-                    if (live.length) stale = stale.not('ext_id', 'in', `(${live.join(',')})`);
-                    const { error } = await stale;
-                    if (error) throw new Error(error.message);
+                    out.merged += await settlePending('card_id', m.card_id, live, posted, from);
                     // compra da notificação que o banco não lançou (Uber/99 cancelado): sai do cartão e da revisão.
                     // Só a que ninguém aprovou e à vista (parcelada some só a 1ª linha). Depois do reconcile, que já juntou as que o banco lançou.
                     const cut = orphanCutoff(txs, today);
@@ -225,6 +257,16 @@ async function syncUser(user_id: string, key: string) {
             await db.from('pluggy_items').update({ error: msg }).eq('id', it.id);
         }
     }
+    // banco com erro não mandou os pendentes dele: não dá para saber o que sumiu
+    if (!out.errors.length)
+        for (const [id, s] of seen) {
+            if (!s.whole) continue;
+            try {
+                out.merged += await settlePending('account_id', id, s.live, s.posted, s.from);
+            } catch (e) {
+                out.errors.push((e as Error).message);
+            }
+        }
     return out;
 }
 

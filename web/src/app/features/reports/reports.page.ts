@@ -18,6 +18,7 @@ import {
     today,
     swr,
     cached,
+    read,
     allRows,
 } from '../../core';
 import { Recurring, detectRecurring } from './recurring';
@@ -289,20 +290,37 @@ export class Reports {
     catKind = signal<'exp' | 'inc'>('exp');
     /** categoria aberta no relatório: lançamentos dela no período, do maior valor para o menor (Organizze) */
     openedCat = signal('');
-    catTx = signal<Tx[]>([]);
+    private fetchedCatTx = signal<Tx[]>([]);
+    catTx = computed(() => this.store.live(this.fetchedCatTx(), (t) => this.fitsCat(t)));
     catTxLoading = signal(false);
     async toggleCat(id: string) {
         if (id === '__other' || this.openedCat() === id) return this.openedCat.set('');
         this.openedCat.set(id);
         this.catTxLoading.set(true);
-        this.catTx.set([]);
-        const ids = [
-            id,
-            ...this.store
-                .categories()
-                .filter((c) => c.parent_id === id)
-                .map((c) => c.id),
-        ];
+        this.fetchedCatTx.set([]);
+        await this.fetchCatTx(id);
+    }
+    private catIds = (id: string) => [
+        id,
+        ...this.store
+            .categories()
+            .filter((c) => c.parent_id === id)
+            .map((c) => c.id),
+    ];
+    /** continua na lista aberta? (trocou a categoria ou a data: sai) */
+    private fitsCat(t: Tx) {
+        const id = this.openedCat();
+        return (
+            t.date >= this.from() + '-01' &&
+            t.date <= monthEnd(this.to() + '-01') &&
+            !t.transfer_id &&
+            !t.pays_card_id &&
+            (this.catKind() === 'exp') === t.amount < 0 &&
+            (id === 'none' ? !t.category_id : this.catIds(id).includes(t.category_id ?? ''))
+        );
+    }
+    private async fetchCatTx(id: string) {
+        const ids = this.catIds(id);
         let q = sb
             .from('transactions')
             .select('*')
@@ -312,8 +330,12 @@ export class Reports {
             .is('pays_card_id', null);
         q = id === 'none' ? q.is('category_id', null) : q.in('category_id', ids);
         q = this.catKind() === 'exp' ? q.lt('amount', 0).order('amount') : q.gt('amount', 0).order('amount', { ascending: false });
-        const rows = (await must(q.limit(300))) as Tx[];
-        if (this.openedCat() === id) this.catTx.set(rows);
+        await read(
+            () => must(q.limit(300)),
+            (rows) => {
+                if (this.openedCat() === id) this.fetchedCatTx.set(rows as Tx[]);
+            },
+        );
         this.catTxLoading.set(false);
     }
     catItems = computed(() =>
@@ -412,7 +434,11 @@ export class Reports {
             const f = this.from(),
                 t = this.to(),
                 bi = this.byInvoice();
-            untracked(() => this.fetch(f, t, bi));
+            untracked(() => {
+                void this.fetch(f, t, bi);
+                const open = this.openedCat();
+                if (open) void this.fetchCatTx(open);
+            });
         });
         effect(() => {
             this.store.version();

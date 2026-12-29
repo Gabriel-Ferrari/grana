@@ -65,6 +65,7 @@ async function login(page, pass = PASSWORD) {
     ok('fila para revisar', (await page.locator('.panel.review .rev-item').count()) === 2);
     await page.locator('.rev-item', { hasText: 'PADARIA TESTE' }).locator('.fchip').click();
     await page.locator('.fpop .fopt', { hasText: 'Alimentação' }).first().click();
+    await page.waitForTimeout(100); // a tela muda no quadro seguinte ao toque
     ok('categoria trocada na fila', (await page.locator('.rev-item', { hasText: 'PADARIA TESTE' }).locator('.fchip').innerText()).includes('Alimentação'));
     await page.locator('.rev-item', { hasText: 'PADARIA TESTE' }).locator('.rev-ok').click();
     await page.waitForSelector('.toast >> text=aprovado');

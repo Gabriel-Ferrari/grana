@@ -40,5 +40,7 @@ que é gratuito para uso pessoal. Atualiza 1× por dia (a notificação do celul
 - Categoria: a última usada com a mesma descrição; senão, a categoria da Pluggy traduzida.
 - Compras pendentes (`PENDING`) do cartão dos últimos 45 dias entram (são a fatura aberta); quando o banco confirma com
   outro valor ou cancela, a pendente sai sozinha na próxima sincronização.
+- Compras pendentes da conta também entram: o saldo do banco já as desconta. Pagamento agendado (pendente com data futura)
+  não entra. Se a pendente some, sai só o que veio do banco; o que você lançou fica.
 - A autorização do Open Finance vale até 12 meses; quando vencer, o status muda e basta conectar de novo.
 - Cada conta do grana tem suas próprias conexões (RLS por usuário).
