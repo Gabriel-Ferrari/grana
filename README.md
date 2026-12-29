@@ -20,6 +20,9 @@ no Android e importação via **Open Finance** (MeuPluggy).
 <td><img src="docs/prints/5-balanco.jpg" width="200" alt="Balanço"></td>
 <td><img src="docs/prints/6-cartoes.jpg" width="200" alt="Cartões e faturas"></td>
 </tr>
+<tr>
+<td><img src="docs/prints/7-bancos.jpg" width="200" alt="Sincronização com progresso e conferência com o banco"></td>
+</tr>
 </table>
 
 <img src="docs/prints/0-desktop.jpg" alt="Início no computador">
