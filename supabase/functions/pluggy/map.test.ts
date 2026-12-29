@@ -1,7 +1,7 @@
 // Rodar: node --test supabase/functions/pluggy/map.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { billMoves, billTotals, mapCategory, orphanCutoff, reconcile, toRow, type PluggyTx } from './map.ts';
+import { billMoves, billTotals, mapCategory, orphanCutoff, reconcile, stalePending, toRow, type PluggyTx } from './map.ts';
 
 const ctxCard = { user_id: 'u', account_id: null, card_id: 'card', paysCard: null, invoices: [] };
 const ctxAcc = {
@@ -166,19 +166,60 @@ test('parcela futura: junta com a mesma parcela do grana mesmo com data de outro
 });
 
 test('fatura pelo billId: as da beirada vão para a fatura da maioria; sem maioria não mexe', () => {
-    const r = (id: string, bill: string, invoice_date: string) => ({ id, bill, invoice_date });
+    const r = (id: string, bill: string, invoice_date: string) => ({ id, bill, invoice_date, date: '2026-11-20' });
     const rows = [
         r('a', 'B', '2026-12-05'),
         r('b', 'B', '2026-12-05'),
         r('c', 'B', '2027-01-05'), // compra do dia 24, banco fechou dia 25
         r('d', 'C', '2027-01-05'),
     ];
-    const { moves, invoiceOf } = billMoves(rows);
+    const { moves, invoiceOf } = billMoves(rows, 5);
     assert.deepEqual(moves, [{ id: 'c', invoice_date: '2026-12-05' }]);
-    assert.deepEqual([...invoiceOf], [['B', '2026-12-05'], ['C', '2027-01-05']]);
-    assert.deepEqual(billMoves([r('a', 'B', '2026-12-05'), r('b', 'B', '2027-01-05')]).moves, []);
+    assert.deepEqual(
+        [...invoiceOf],
+        [
+            ['B', '2026-12-05'],
+            ['C', '2027-01-05'],
+        ],
+    );
+    assert.deepEqual(billMoves([r('a', 'B', '2026-12-05'), r('b', 'B', '2027-01-05')], 5).moves, []);
     // fatura já vencida: não reescreve o passado
-    assert.deepEqual(billMoves(rows, '2026-12-06').moves, []);
+    assert.deepEqual(billMoves(rows, 5, '2026-12-06').moves, []);
+});
+
+test('fatura fechada sem a compra: do dia da última cobrada em diante vai para a próxima', () => {
+    const r = (id: string, bill: string | null, date: string) => ({ id, bill, date, invoice_date: '2027-01-05' });
+    const rows = [
+        r('a', 'B', '2026-12-10'),
+        r('b', 'B', '2026-12-23'),
+        r('nova', null, '2026-12-23'), // o banco fechou no dia 23 e deixou esta para a próxima
+        r('antiga', null, '2026-12-15'), // no meio da fatura: não mexe
+    ];
+    assert.deepEqual(billMoves(rows, 5, '2026-12-29').moves, [{ id: 'nova', invoice_date: '2027-02-05' }]);
+    // vencimento dia 31: mês curto usa o último dia
+    const jan = rows.map((x) => ({ ...x, invoice_date: '2027-01-31' }));
+    assert.deepEqual(billMoves(jan, 31).moves, [{ id: 'nova', invoice_date: '2027-02-28' }]);
+});
+
+test('pendente que sumiu: parcela confirmada com data antiga junta; parcela sem par fica; à vista sem par sai', () => {
+    const e = (id: string, amount: number, date: string, installment: number | null = null) => ({
+        id,
+        amount,
+        date,
+        installment,
+        installments: installment && 2,
+        ext_id: `pluggy:pending:${id}`,
+    });
+    const posted = [{ amount: -53450, date: '2026-11-26', ext_id: 'pluggy:novo', installment: 2, installments: 2 }];
+    const stale = [e('relogio', -53450, '2026-12-26', 2), e('outra', -9900, '2026-12-26', 2), e('uber', -2390, '2026-12-26')];
+    assert.deepEqual(stalePending(stale, posted, []), {
+        merges: [{ id: 'relogio', ext_id: 'pluggy:novo' }],
+        keep: ['outra'],
+        drop: ['uber'],
+    });
+    // o confirmado já está no grana: não repete o ext_id
+    const known = [{ ...e('k', -53450, '2026-11-26', 2), ext_id: 'pluggy:novo' }];
+    assert.deepEqual(stalePending(stale, posted, known).merges, []);
 });
 
 test('total da fatura do banco: compras − estornos, sem pagamentos', () => {

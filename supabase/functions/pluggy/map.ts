@@ -158,10 +158,41 @@ export function reconcile<R extends { amount: number; date: string; ext_id: stri
     return { merges, inserts, skipped, confirmed };
 }
 
+/** Pendentes do grana que sumiram da Pluggy, contra tudo o que o banco já confirmou (não só os últimos dias: o banco data a
+ *  parcela pela compra original e o grana pelo mês dela).
+ *  - confirmado: recebe o ext_id novo; - parcela sem par: fica, solta do banco (a próxima sincronização junta);
+ *  - o resto foi cancelado ou confirmado com outro valor: sai do cartão. */
+export function stalePending<R extends Parameters<typeof reconcile>[1][number]>(
+    stale: R[],
+    posted: Parameters<typeof reconcile>[0],
+    known: R[],
+) {
+    const { merges } = reconcile(posted, [...stale, ...known]);
+    const left = stale.filter((s) => !merges.some((m) => m.id === s.id));
+    return {
+        merges,
+        keep: left.filter((s) => s.installments).map((s) => s.id),
+        drop: left.filter((s) => !s.installments).map((s) => s.id),
+    };
+}
+
+/** Mesmo vencimento, um mês depois (dia 31 em mês curto: o último). */
+function nextInvoice(due: string, dueDay: number) {
+    const [y, m] = due.split('-').map(Number);
+    const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m, Math.min(dueDay, last))).toISOString().slice(0, 10);
+}
+
 /** Fatura como o banco fechou: compras do mesmo billId ficam na fatura da maioria delas no grana.
  *  O fechamento do banco varia uns dias (Bradesco: dia 23 num mês, 25 no outro); o dia fixo do cartão erra as da beirada.
+ *  Compra que o banco lista fora da fatura já fechada (bill null), do dia da última cobrada em diante: vai para a próxima.
+ *  Só as que vieram na busca, com a data do banco (a do grana é outra na parcela).
  *  Sem maioria clara, não mexe; fatura que já venceu (antes de minInvoice) também não. */
-export function billMoves(rows: { id: string; bill: string | null; invoice_date: string | null }[], minInvoice = '') {
+export function billMoves(
+    rows: { id: string; bill: string | null; invoice_date: string | null; date: string }[],
+    dueDay: number,
+    minInvoice = '',
+) {
     const byBill = new Map<string, typeof rows>();
     for (const r of rows) if (r.bill && r.invoice_date) byBill.set(r.bill, [...(byBill.get(r.bill) ?? []), r]);
     const moves: { id: string; invoice_date: string }[] = [];
@@ -175,6 +206,12 @@ export function billMoves(rows: { id: string; bill: string | null; invoice_date:
         invoiceOf.set(bill, top);
         if (top < minInvoice) continue;
         for (const r of l) if (r.invoice_date !== top) moves.push({ id: r.id, invoice_date: top });
+        const lastBilled = l
+            .map((r) => r.date)
+            .sort()
+            .at(-1)!;
+        for (const r of rows)
+            if (!r.bill && r.invoice_date === top && r.date >= lastBilled) moves.push({ id: r.id, invoice_date: nextInvoice(top, dueDay) });
     }
     return { moves, invoiceOf };
 }
@@ -195,7 +232,10 @@ export function billTotals(txs: PluggyTx[]) {
  *  sai do cartão se for de antes desta data: 3 dias atrás (o banco ainda pode lançar), e só até onde o banco já mandou
  *  compra (sem dado novo, não dá para saber). Se o banco lançar depois, entra pela sincronização. null = nada a apagar. */
 export function orphanCutoff(txs: PluggyTx[], today: string) {
-    const newest = txs.map((t) => brDate(t.date)).sort().at(-1);
+    const newest = txs
+        .map((t) => brDate(t.date))
+        .sort()
+        .at(-1);
     if (!newest) return null;
     const lag = new Date(Date.parse(today) - 3 * 864e5).toISOString().slice(0, 10);
     return newest < lag ? newest : lag;
