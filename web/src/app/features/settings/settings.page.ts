@@ -640,8 +640,29 @@ export class Settings {
         this.droppedAt = Date.now();
     }
     private async savePositions(kind: Kind, l: Row[]) {
-        await Promise.all(l.map((r, pos) => (r['position'] === pos ? null : sb.from(kind).update({ position: pos }).eq('id', r['id']))));
-        await this.store.load();
+        const at = new Map(l.map((r, pos) => [r['id'], pos]));
+        const moved = l.filter((r) => r['position'] !== at.get(r['id']));
+        // solta e fica no lugar novo; se a gravação falhar, a recarga devolve a ordem antiga
+        this.rows.update((all) => ({
+            ...all,
+            [kind]: all[kind]
+                .map((r) => (at.has(r['id']) ? { ...r, position: at.get(r['id']) } : r))
+                .sort(byPosition as (a: Row, b: Row) => number),
+        }));
+        try {
+            await Promise.all(
+                moved.map((r) =>
+                    must(
+                        sb
+                            .from(kind)
+                            .update({ position: at.get(r['id']) })
+                            .eq('id', r['id']),
+                    ),
+                ),
+            );
+        } finally {
+            await this.store.load();
+        }
     }
     /** troca de lugar com o vizinho e grava a ordem (position) de toda a lista */
     async move(kind: Kind, list: Row[], i: number, d: number) {

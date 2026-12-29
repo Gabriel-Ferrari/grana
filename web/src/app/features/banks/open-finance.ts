@@ -1,11 +1,13 @@
-import { Component, effect, inject, signal, untracked } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { BankLogo, bankOf } from '../../shared/banks';
-import { BrlPipe, Store, must, notify, onBack, sb, theme } from '../../core';
+import { BrlPipe, DmyPipe, Store, ask, must, notify, onBack, sb, theme, today } from '../../core';
 import { Icon } from '../../shared/ui/icon';
 import { SheetDrag } from '../../shared/ui/sheet';
-import { bankCount, ofGuide, pluggySync } from './pluggy';
+import { Skeleton } from '../../shared/ui/skeleton';
+import { bankCount, ofGuide, pluggySync, bankSync, bankSyncPct, syncSummary } from './pluggy';
 export { offerBank } from './pluggy';
 
 interface PItem {
@@ -32,91 +34,162 @@ const MEUPLUGGY = 200; // id do conector MeuPluggy (Open Finance gratuito para u
 
 @Component({
     selector: 'g-openfinance',
-    imports: [DatePipe, FormsModule, Icon, BankLogo, BrlPipe, SheetDrag],
+    imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, Icon, BankLogo, BrlPipe, DmyPipe, SheetDrag, Skeleton],
     template: `
-        <div class="panel-head">
+        <div class="panel-head of-head">
             <div>
                 <h2>Bancos conectados</h2>
                 <p class="muted small" style="margin:.15rem 0 0">Open Finance via Pluggy · atualiza 1× por dia</p>
             </div>
-            <button class="btn lime" (click)="openGuide()" [disabled]="busy()"><g-icon name="link" [size]="18" />Conectar banco</button>
+            <div class="row">
+                @if (items().length) {
+                    <button class="btn" (click)="sync()" [disabled]="busy() || !!syncing()">
+                        @if (syncing()) {
+                            <i class="spinner"></i>Sincronizando
+                        } @else {
+                            <g-icon name="sync_alt" [size]="18" />Sincronizar
+                        }
+                    </button>
+                }
+                <button class="btn" [class.lime]="!items().length" (click)="openGuide()" [disabled]="busy() || !!syncing()">
+                    @if (busy()) {
+                        <i class="spinner"></i>Abrindo
+                    } @else {
+                        <g-icon name="link" [size]="18" />Conectar banco
+                    }
+                </button>
+            </div>
         </div>
+
+        @if (syncing(); as s) {
+            <div class="of-sync" role="status">
+                <div class="row between">
+                    <b>Buscando lançamentos nos bancos</b
+                    ><span class="pct" [class.sync-full]="syncPct() === 100" [style.--pct]="syncPct() | number: '1.0-0'"></span>
+                </div>
+                <div class="of-bar" [class.sync-full]="syncPct() === 100"><i [style.scale]="syncPct() / 100 + ' 1'"></i></div>
+                <p class="muted small">
+                    {{ s.total ? s.done.length + ' de ' + s.total + ' prontos · ' : '' }}Leva cerca de 30 segundos. Pode continuar usando o
+                    app.
+                </p>
+            </div>
+        }
+
+        @if (checks().length) {
+            <!-- conferência: o que o banco diz x o que está lançado aqui -->
+            <h3 class="of-sec">Conferência com o banco</h3>
+            <div class="list">
+                @for (c of checks(); track c.key) {
+                    <div class="item of-check">
+                        <g-bank [name]="c.name" [institution]="c.institution" [fallback]="c.card ? 'credit_card' : 'account_balance'" />
+                        <div class="grow">
+                            <div class="title">{{ c.name }}{{ c.due ? ' · fatura ' + (c.due | dmy: true) : '' }}</div>
+                            <div class="sub">banco {{ c.bank | brl }} · grana {{ c.grana | brl }}</div>
+                        </div>
+                        @if (c.diff) {
+                            <div class="of-diff">
+                                <b class="amt neg">{{ c.diff > 0 ? 'faltam' : 'sobram' }} {{ abs(c.diff) | brl }}</b>
+                                @if (c.card) {
+                                    <a class="btn sm" routerLink="/cartoes" [queryParams]="{ c: c.card }">Ver fatura</a>
+                                } @else {
+                                    <button class="btn sm" (click)="adjust(c)">Ajustar</button>
+                                }
+                            </div>
+                        } @else {
+                            <span class="of-ok"><g-icon name="check_circle" [size]="18" [fill]="true" />confere</span>
+                        }
+                    </div>
+                }
+            </div>
+        }
 
         @for (it of items(); track it.id) {
             <div class="of-item">
-                <div class="row between wrap">
-                    <div class="row">
-                        <g-icon name="account_balance" class="muted" /><b>{{ it.connector || 'Conexão' }}</b>
-                        <span
-                            class="chip"
-                            [class.ok]="it.status === 'UPDATED'"
-                            [class.err]="!!it.error || it.status === 'LOGIN_ERROR' || it.status === 'OUTDATED'"
-                            >{{ statusLabel(it) }}</span
-                        >
+                <div class="row between">
+                    <div class="grow">
+                        <div class="row">
+                            <b class="of-name">{{ bankLabel(it) }}</b>
+                            @if (syncing(); as s) {
+                                <span class="chip" [class.ok]="s.done.includes(it.id)">
+                                    @if (s.done.includes(it.id)) {
+                                        <g-icon name="check" [size]="14" />pronto
+                                    } @else {
+                                        <i class="spinner"></i>buscando
+                                    }
+                                </span>
+                            } @else {
+                                <span
+                                    class="chip"
+                                    [class.ok]="it.status === 'UPDATED' && !it.error"
+                                    [class.err]="!!it.error || it.status === 'LOGIN_ERROR' || it.status === 'OUTDATED'"
+                                    >{{ statusLabel(it) }}</span
+                                >
+                            }
+                        </div>
+                        <div class="muted small">
+                            {{ it.last_sync_at ? 'sincronizado ' + (it.last_sync_at | date: 'dd/MM HH:mm') : 'nunca sincronizado' }}
+                        </div>
                     </div>
-                    <div class="row">
-                        <span class="muted small">{{
-                            it.last_sync_at ? 'sincronizado ' + (it.last_sync_at | date: 'dd/MM HH:mm') : 'nunca sincronizado'
-                        }}</span>
-                        <button class="btn" (click)="sync()" [disabled]="busy()"><g-icon name="sync_alt" [size]="18" />Sincronizar</button>
-                        <button class="btn ghost icon danger" (click)="remove(it)" aria-label="Remover conexão">
-                            <g-icon name="delete" [size]="18" />
-                        </button>
-                    </div>
+                    <button
+                        class="btn ghost icon danger"
+                        (click)="remove(it)"
+                        [disabled]="!!syncing()"
+                        [attr.aria-label]="'Remover ' + bankLabel(it)"
+                    >
+                        <g-icon name="delete" [size]="18" />
+                    </button>
                 </div>
                 @if (it.error) {
                     <p class="neg small" style="margin:.5rem 0 0">{{ it.error }}</p>
                 }
-                <div class="list" style="margin-top:.6rem">
-                    @for (a of accountsOf(it.id); track a.id) {
-                        <div class="item" style="flex-wrap:wrap">
-                            <g-bank [name]="a.name" [fallback]="a.type === 'CREDIT' ? 'credit_card' : 'account_balance'" />
-                            <div class="grow">
-                                <div class="title">{{ a.name }}</div>
-                                <div class="sub">
-                                    {{ a.type === 'CREDIT' ? 'cartão de crédito' : 'conta' }}{{ a.number ? ' · ' + a.number : '' }} · saldo
-                                    {{ a.balance | brl }}
-                                </div>
+                @for (a of accountsOf(it.id); track a.id) {
+                    <div class="of-acc">
+                        <g-bank [name]="a.name" [fallback]="a.type === 'CREDIT' ? 'credit_card' : 'account_balance'" />
+                        <div class="grow">
+                            <div class="of-acc-name">{{ a.name }}</div>
+                            <div class="muted small">
+                                {{ a.type === 'CREDIT' ? 'cartão' : a.subtype === 'SAVINGS_ACCOUNT' ? 'poupança' : 'conta'
+                                }}{{ a.number ? ' · ' + a.number : '' }} · {{ a.type === 'CREDIT' ? 'usado' : 'saldo' }}
+                                {{ a.balance | brl }}
                             </div>
-                            <select
-                                style="width:auto;min-width:220px"
-                                [ngModel]="target(a)"
-                                (ngModelChange)="map(a, $event)"
-                                [attr.aria-label]="'Lançar ' + a.name + ' em'"
-                            >
-                                <option value="">Escolher onde lançar…</option>
-                                <option value="ignore">Não sincronizar</option>
-                                @if (a.type === 'CREDIT') {
-                                    <optgroup label="Cartões">
-                                        @for (c of store.cards(); track c.id) {
-                                            <option [value]="'c:' + c.id">{{ c.name }}</option>
-                                        }
-                                    </optgroup>
-                                } @else {
-                                    <optgroup label="Contas">
-                                        @for (x of store.accounts(); track x.id) {
-                                            <option [value]="'a:' + x.id">{{ x.name }}</option>
-                                        }
-                                    </optgroup>
-                                }
-                            </select>
                         </div>
-                    } @empty {
-                        <p class="muted small">As contas aparecem depois da primeira sincronização.</p>
-                    }
-                </div>
+                        <select [ngModel]="target(a)" (ngModelChange)="map(a, $event)" [attr.aria-label]="'Lançar ' + a.name + ' em'">
+                            <option value="">Escolher onde lançar…</option>
+                            <option value="ignore">Não sincronizar</option>
+                            @if (a.type === 'CREDIT') {
+                                <optgroup label="Cartões">
+                                    @for (c of store.cards(); track c.id) {
+                                        <option [value]="'c:' + c.id">{{ c.name }}</option>
+                                    }
+                                </optgroup>
+                            } @else {
+                                <optgroup label="Contas">
+                                    @for (x of store.accounts(); track x.id) {
+                                        <option [value]="'a:' + x.id">{{ x.name }}</option>
+                                    }
+                                </optgroup>
+                            }
+                        </select>
+                    </div>
+                } @empty {
+                    <p class="muted small" style="margin:.6rem 0 0">As contas aparecem depois da primeira sincronização.</p>
+                }
             </div>
         } @empty {
-            <div class="empty-state">
-                <g-icon name="link" />
-                <div>
-                    <b>Nenhum banco conectado</b>Conecte pelo MeuPluggy e os lançamentos chegam sozinhos, todo dia. Veja o passo a passo
-                    abaixo.
+            @if (loading()) {
+                <g-skeleton [rows]="3" />
+            } @else {
+                <div class="empty-state">
+                    <g-icon name="link" />
+                    <div>
+                        <b>Nenhum banco conectado</b>Conecte pelo MeuPluggy e os lançamentos chegam sozinhos, todo dia. Veja o passo a passo
+                        abaixo.
+                    </div>
                 </div>
-            </div>
+            }
         }
 
-        <button type="button" class="btn ghost sm" style="margin-top:.4rem" (click)="guide.set(0)">
+        <button type="button" class="btn ghost sm flush" style="margin-top:.4rem" (click)="guide.set(0)">
             <g-icon name="menu_book" [size]="16" />Como funciona (passo a passo)
         </button>
 
@@ -235,6 +308,77 @@ export class OpenFinance {
     openGuide() {
         this.guide.set(this.items().length ? 2 : 0);
     }
+    syncing = bankSync;
+    syncPct = bankSyncPct;
+    loading = signal(true);
+    abs = Math.abs;
+    /** o conector é sempre "MeuPluggy": o nome do banco sai das contas dele */
+    bankLabel(it: PItem) {
+        const accs = this.accountsOf(it.id);
+        const to = accs.map((a) => a.card_id ?? a.account_id).find((id) => id);
+        return (
+            accs.map((a) => bankOf(a.name)?.name).find((n) => n) ??
+            this.store
+                .originName()
+                .get(to ?? '')
+                ?.trim() ??
+            it.connector ??
+            'Conexão'
+        );
+    }
+    /** total de cada fatura em aberto: segundo o banco e o lançado aqui */
+    private bills = signal<{ card_id: string; invoice_date: string; bank: number; grana: number }[]>([]);
+    /** saldo das contas (as do banco ligadas na mesma conta daqui somam, ex.: corrente + poupança) e faturas em aberto.
+     *  diff > 0: o banco tem mais do que está lançado. */
+    checks = computed(() => {
+        const byAcc = new Map<string, number>();
+        for (const a of this.accounts())
+            if (a.account_id && !a.ignored) byAcc.set(a.account_id, (byAcc.get(a.account_id) ?? 0) + (a.balance ?? 0));
+        const accs = this.store
+            .accounts()
+            .filter((a) => byAcc.has(a.id))
+            .map((a) => {
+                const bank = byAcc.get(a.id)!;
+                return {
+                    key: a.id,
+                    name: a.name.trim(),
+                    institution: a.institution,
+                    card: '',
+                    due: '',
+                    bank,
+                    grana: a.balance,
+                    diff: bank - a.balance,
+                };
+            });
+        const cards = this.bills().flatMap((b) => {
+            const c = this.store.cards().find((x) => x.id === b.card_id);
+            if (!c) return [];
+            const { bank, grana } = b;
+            return [
+                {
+                    key: c.id + b.invoice_date,
+                    name: c.name.trim(),
+                    institution: c.institution,
+                    card: c.id,
+                    due: b.invoice_date,
+                    bank,
+                    grana,
+                    diff: bank - grana,
+                },
+            ];
+        });
+        return [...accs, ...cards];
+    });
+    /** lançamento pronto com a diferença; a pessoa confere, muda o nome ou a categoria e salva */
+    adjust(c: { key: string; diff: number }) {
+        this.store.open({
+            kind: c.diff > 0 ? 'income' : 'expense',
+            description: 'Ajuste com o banco',
+            amount: c.diff,
+            account_id: c.key,
+            date: today(),
+        });
+    }
     items = signal<PItem[]>([]);
     accounts = signal<PAccount[]>([]);
     accountsOf = (item: string) => this.accounts().filter((a) => a.item_id === item);
@@ -272,10 +416,21 @@ export class OpenFinance {
     }
 
     async fetch() {
-        const [i, a] = await Promise.all([
+        const [i, a, chk, inv] = await Promise.all([
             must(sb.from('pluggy_items').select('*').order('created_at')),
             must(sb.from('pluggy_accounts').select('*').order('name')),
+            must(sb.from('invoice_checks').select('card_id, invoice_date, bank_total').gte('invoice_date', today())),
+            must(sb.from('invoices').select('card_id, invoice_date, total').gte('invoice_date', today())),
         ]);
+        this.bills.set(
+            chk.map((k) => ({
+                card_id: k.card_id,
+                invoice_date: k.invoice_date,
+                bank: k.bank_total,
+                grana: inv.find((x) => x.card_id === k.card_id && x.invoice_date === k.invoice_date)?.total ?? 0,
+            })),
+        );
+        this.loading.set(false);
         this.items.set(i as PItem[]);
         bankCount.set(i.length);
         this.accounts.set(a as PAccount[]);
@@ -328,14 +483,11 @@ export class OpenFinance {
     }
 
     async sync() {
-        this.busy.set(true);
         const r = await pluggySync();
-        this.busy.set(false);
         if (r)
-            notify(
-                r.errors?.length ? `Sincronizado com avisos: ${r.errors[0]}` : `Sincronizado: ${r.inserted} novos, ${r.merged} já existiam`,
-                { tone: r.errors?.length ? 'error' : 'ok' },
-            );
+            notify(r.errors?.length ? `Sincronizado com avisos: ${r.errors[0]}` : syncSummary(r), {
+                tone: r.errors?.length ? 'error' : 'ok',
+            });
         await this.store.load();
     }
 
@@ -349,6 +501,12 @@ export class OpenFinance {
     }
 
     async remove(it: PItem) {
+        const ok = await ask(
+            `Remover ${this.bankLabel(it)}?`,
+            [{ value: 'sim', label: 'Remover conexão', icon: 'delete', danger: true }],
+            'Os lançamentos já trazidos continuam. Para voltar a sincronizar será preciso autorizar de novo no MeuPluggy.',
+        );
+        if (!ok) return;
         await must(sb.from('pluggy_items').delete().eq('id', it.id));
         notify('Conexão removida (os lançamentos já trazidos continuam)');
         this.fetch();

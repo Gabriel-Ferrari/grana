@@ -40,7 +40,10 @@ no Android e importação via **Open Finance** (MeuPluggy).
   estourado e, às segundas, o que ficou atrasado; saldo previsto
   negativo nos próximos 7 dias e fatura diferente do total que o banco cobra (Open Finance).
 - **Bancos conectados** (Open Finance via MeuPluggy): passo a passo ilustrado ao conectar e convite no momento certo
-  (depois de um lançamento à mão ou de criar uma conta, no máximo a cada 14 dias).
+  (depois de um lançamento à mão ou de criar uma conta, no máximo a cada 14 dias). Sincronizando: barra no topo de
+  qualquer tela, porcentagem no Início e o estado de cada banco em Ajustes.
+- **Conferência com o banco**: saldo de cada conta e total de cada fatura em aberto, banco x grana; se não bate, mostra a
+  diferença e abre um lançamento de ajuste já preenchido.
 - Tema claro/escuro, ocultar valores, atalhos de teclado no desktop.
 
 **Stack:** Angular (signals, standalone) · Supabase (Postgres + RLS, Auth, Edge Functions, cron) · Cloudflare Workers ·
@@ -77,6 +80,10 @@ features/
   settings/      contas, cartões, categorias, tags, segurança
   banks/         Open Finance: tela e guia (open-finance.ts); sincronizar e convite (pluggy.ts, leve)
 ```
+Alterações aparecem na hora: toda gravação de lançamento passa por `store.commit` / `store.withUndo`, que guarda a mudança em
+`edits` (`core/cache.ts`), e as listas leem as linhas por `store.live(...)`. A mudança fica por cima do que vem da rede até uma
+busca feita depois da gravação; se a gravação falha, some e a tela volta ao que era.
+
 Regras: `features/*` importam de `core` e `shared`; de outra feature, só arquivos sem tela (`cards/invoice.ts`,
 `banks/pluggy.ts`). `shared` não importa de `features`.
 Código: 4 espaços, Prettier + ESLint (angular-eslint, acessibilidade nos templates):
@@ -93,7 +100,7 @@ Testes: `cd web && npm test` e
 
 Testes de tela (Playwright, 9 roteiros / ~140 verificações, celular e desktop) contra o app local
 (`ng serve` + Supabase local com o usuário dev abaixo): `cd web && npm run e2e` (ou `npm run e2e -- lacunas`
-para um só). Prints vão para `/tmp/grana-e2e`. Variáveis: `TARGET_URL`, `TEST_EMAIL`, `TEST_PASSWORD`, `OUT_DIR`.
+para um só). O usuário dev precisa ter dados: `docs/demo-seed.sql` com o e-mail dele, conta e cartão "Bradesco". Prints vão para `/tmp/grana-e2e`. Variáveis: `TARGET_URL`, `TEST_EMAIL`, `TEST_PASSWORD`, `OUT_DIR`.
 
 Usuário dev local: crie com
 `curl -X POST http://127.0.0.1:54321/auth/v1/admin/users -H "apikey: $SERVICE_ROLE" -H "Authorization: Bearer $SERVICE_ROLE" -H 'content-type: application/json' -d '{"email":"dev@grana.local","password":"devdev123","email_confirm":true}'`

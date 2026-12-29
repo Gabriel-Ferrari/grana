@@ -1,11 +1,12 @@
 import { Component, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
-import { BrlPipe, DmyPipe, Store, Tx, catIcon, must, sb } from '../../core';
+import { BrlPipe, DmyPipe, Store, Tx, catIcon, must, sb, swr } from '../../core';
 import { ChipOption, ChipSelect } from '../../shared/ui/fields';
 import { Icon } from '../../shared/ui/icon';
+import { Skeleton } from '../../shared/ui/skeleton';
 
 /** Lançamentos que chegaram sozinhos (notificação / Open Finance) esperando conferência — como a tela do Organizze. */
 @Component({
-    imports: [BrlPipe, DmyPipe, Icon, ChipSelect],
+    imports: [BrlPipe, DmyPipe, Icon, ChipSelect, Skeleton],
     template: `
         <div class="page-title reveal">
             <div>
@@ -35,9 +36,9 @@ import { Icon } from '../../shared/ui/icon';
                             class="item click rev-item"
                             animate.leave="out"
                             [class.sel]="sel().has(t.id)"
-                            (click)="sel().size ? toggleSel(t) : edit(t)"
+                            (click)="sel().size ? toggleSel(t) : store.open(t)"
                             (contextmenu)="$event.preventDefault(); toggleSel(t)"
-                            (keydown.enter)="edit(t)"
+                            (keydown.enter)="store.open(t)"
                             (keydown.space)="$event.preventDefault(); toggleSel(t)"
                             tabindex="0"
                         >
@@ -94,12 +95,17 @@ import { Icon } from '../../shared/ui/icon';
                     }
                 </div>
             } @empty {
-                <div class="empty-state">
-                    <g-icon name="check_circle" />
-                    <div>
-                        <b>Tudo revisado</b>Quando chegar lançamento novo pelo celular ou pelo banco, ele aparece aqui para você conferir.
+                @if (loading()) {
+                    <g-skeleton [rows]="5" />
+                } @else {
+                    <div class="empty-state">
+                        <g-icon name="check_circle" />
+                        <div>
+                            <b>Tudo revisado</b>Quando chegar lançamento novo pelo celular ou pelo banco, ele aparece aqui para você
+                            conferir.
+                        </div>
                     </div>
-                </div>
+                }
             }
         </section>
 
@@ -127,7 +133,10 @@ import { Icon } from '../../shared/ui/icon';
 })
 export class Review {
     store = inject(Store);
-    items = signal<Tx[]>([]);
+    private fetched = signal<Tx[]>([]);
+    items = computed(() =>
+        this.store.live(this.fetched(), (t) => !t.reviewed).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+    );
     loading = signal(true);
     icon = (t: Tx) => catIcon(this.store.catById().get(t.category_id ?? ''));
     catOptions = (t: Tx): ChipOption[] =>
@@ -137,7 +146,7 @@ export class Review {
             .map((c) => ({ value: c.id, label: c.name, icon: catIcon(c), color: c.color, sub: !!c.parent_id }));
     groups = computed(() => {
         const m = new Map<string, Tx[]>();
-        for (const t of this.items()) if (this.store.alive(t)) m.set(t.date, [...(m.get(t.date) ?? []), t]);
+        for (const t of this.items()) m.set(t.date, [...(m.get(t.date) ?? []), t]);
         return [...m].map(([date, items]) => ({
             date,
             items,
@@ -155,24 +164,21 @@ export class Review {
 
     /** recarrega sem esmaecer (loading só na primeira vez): depois de aprovar/salvar a lista já está certa na tela */
     async fetch() {
-        this.items.set(
-            (await must(sb.from('transactions').select('*').eq('reviewed', false).order('date', { ascending: false }).limit(500))) as Tx[],
-        );
-        this.loading.set(false);
+        await swr(
+            'review',
+            () => must(sb.from('transactions').select('*').eq('reviewed', false).order('date', { ascending: false }).limit(500)),
+            (rows) => {
+                this.fetched.set(rows as Tx[]);
+                this.loading.set(false);
+            },
+        ).catch(() => this.loading.set(false)); // o erro já apareceu
     }
 
     setCat(t: Tx, category_id: string) {
-        this.items.update((l) => l.map((x) => (x.id === t.id ? { ...x, category_id: category_id || null } : x)));
         return this.store.setCat(t, category_id);
     }
 
-    /** salvar no formulário aprova (reviewed: true): sai da lista na hora, sem esperar a recarga */
-    edit(t: Tx) {
-        this.store.open(t, (id) => id && this.items.update((l) => l.filter((x) => x.id !== t.id)));
-    }
-
     approve(t: Tx) {
-        this.items.update((l) => l.filter((x) => x.id !== t.id)); // otimista
         return this.store.approve(t);
     }
 
@@ -204,16 +210,16 @@ export class Review {
     removeSel() {
         const rows = this.selRows();
         this.sel.set(this.empty);
-        return this.store.removeMany(rows); // some na hora (store.deleted)
+        return this.store.removeMany(rows);
     }
 
     private async approveMany(rows: Tx[]) {
         const ids = rows.map((t) => t.id);
-        this.items.update((l) => l.filter((x) => !ids.includes(x.id)));
         await this.store.withUndo(
             `${ids.length} ${ids.length > 1 ? 'lançamentos aprovados' : 'lançamento aprovado'}`,
             { column: 'id', value: ids },
             () => must(sb.from('transactions').update({ reviewed: true }).in('id', ids)),
+            { reviewed: true },
         );
     }
 }

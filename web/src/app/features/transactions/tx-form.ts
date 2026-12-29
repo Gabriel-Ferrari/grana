@@ -1,4 +1,17 @@
-import { Component, DestroyRef, OnInit, afterNextRender, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import {
+    ChangeDetectorRef,
+    Component,
+    DestroyRef,
+    ElementRef,
+    OnInit,
+    afterNextRender,
+    computed,
+    inject,
+    input,
+    output,
+    signal,
+    viewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { Store, Tx, addMonths, brl, catIcon, must, notify, offerPush, onBack, sb, today, suggestPrefs } from '../../core';
@@ -11,7 +24,34 @@ import { SheetDrag } from '../../shared/ui/sheet';
 
 export type TxKind = 'expense' | 'income' | 'transfer';
 /** Pré-preenchimento: lançamento existente (edição) ou parcial (novo / vindo de notificação). */
-export type TxDraft = Partial<Tx> & { kind?: TxKind };
+export type TxDraft = Partial<Tx> & {
+    kind?: TxKind;
+    /** tudo como estava digitado (reabrir depois de falha ao salvar) */ typed?: TxForm['f'];
+};
+interface SaveOp {
+    id: string;
+    changes: [string, Partial<Tx> | null][];
+    run: () => PromiseLike<unknown>;
+}
+/** padrões do banco para o lançamento novo aparecer na lista antes de voltar de lá */
+const NEW_TX: Omit<Tx, 'id' | 'description' | 'amount' | 'date'> = {
+    paid: true,
+    account_id: null,
+    card_id: null,
+    invoice_date: null,
+    pays_card_id: null,
+    category_id: null,
+    transfer_id: null,
+    group_id: null,
+    installment: null,
+    installments: null,
+    recurring: false,
+    tags: [],
+    notes: null,
+    source: 'manual',
+    attachments: [],
+    reviewed: true,
+};
 
 @Component({
     selector: 'tx-form',
@@ -102,6 +142,7 @@ export type TxDraft = Partial<Tx> & { kind?: TxKind };
                             ><span class="lbl">Descrição</span>
                             <span class="tx-val"
                                 ><g-icon name="edit" class="muted" /><input
+                                    #desc
                                     class="bare"
                                     name="d"
                                     [(ngModel)]="f.description"
@@ -377,7 +418,9 @@ export class TxForm implements OnInit {
     kind = signal<TxKind>('expense');
     hints = signal<{ id: string; name: string }[]>([]);
     topCats = signal<string[]>([]);
+    private cdr = inject(ChangeDetectorRef);
     money = viewChild(Money);
+    private desc = viewChild<ElementRef<HTMLInputElement>>('desc');
     fmt = (c: number) => brl(Math.round(c));
     private timer?: ReturnType<typeof setTimeout>;
 
@@ -583,7 +626,20 @@ export class TxForm implements OnInit {
             tags: (d.tags ?? []).join(', '),
             notes: d.notes ?? '',
             attachments: [...(d.attachments ?? [])],
+            ...d.typed,
         });
+        // transferência aberta por uma das pernas: as duas contas vêm do par
+        if (d.id && d.transfer_id && !d.typed)
+            sb.from('transactions')
+                .select('account_id, amount')
+                .eq('transfer_id', d.transfer_id)
+                .then(({ data }) => {
+                    for (const l of data ?? []) {
+                        if (l.amount < 0) this.f.origin = 'a:' + l.account_id;
+                        else this.f.to = l.account_id;
+                    }
+                    this.cdr.markForCheck(); // f não é signal
+                });
         this.more.set(!!(d.tags?.length || d.notes || d.attachments?.length));
         this.keypad.set(this.mobile && !d.id && !d.amount);
         if (!d.id && d.description) this.suggestSoon();
@@ -710,7 +766,9 @@ export class TxForm implements OnInit {
         }
     }
 
-    async save(another = false) {
+    /** Fecha no toque: a tela já mostra o resultado (store.commit) e a rede corre atrás. Falhou: o aviso reabre com o que foi digitado. */
+    save(another = false) {
+        if (this.busy()) return; // toque duplo durante a saída da folha
         if (this.calc()) this.onOp('=');
         const total = this.f.cents;
         if (total <= 0) {
@@ -718,146 +776,183 @@ export class TxForm implements OnInit {
             else this.money()?.focus();
             return notify('Digite o valor', { tone: 'error' });
         }
-        if (!this.f.origin) return;
-        this.busy.set(true);
-        try {
-            const d = this.draft();
-            const sign = this.kind() === 'income' ? 1 : -1;
-            const tags = this.f.tags
-                .split(',')
-                .map((t) => t.trim())
-                .filter(Boolean);
-            const { account_id, card_id } = this.origin();
-            let firstId: string;
-
-            if (this.kind() === 'transfer') {
-                if (!this.f.to || account_id === this.f.to) return notify('Escolha contas diferentes', { tone: 'error' });
-                const desc = this.f.description || 'Transferência';
-                if (d.id && d.transfer_id) {
-                    const legs = await must(sb.from('transactions').select('id, amount').eq('transfer_id', d.transfer_id));
-                    for (const l of legs) {
-                        const out = l.amount < 0;
-                        await must(
-                            sb
-                                .from('transactions')
-                                .update({
-                                    description: desc,
-                                    date: this.f.date,
-                                    amount: out ? -total : total,
-                                    account_id: out ? account_id : this.f.to,
-                                })
-                                .eq('id', l.id),
-                        );
-                    }
-                    firstId = d.id;
-                } else {
-                    const transfer_id = crypto.randomUUID();
-                    const rows = await must(
-                        sb
-                            .from('transactions')
-                            .insert([
-                                { description: desc, amount: -total, date: this.f.date, account_id, transfer_id },
-                                { description: desc, amount: total, date: this.f.date, account_id: this.f.to, transfer_id },
-                            ])
-                            .select('id'),
-                    );
-                    firstId = rows[0].id;
-                }
-            } else {
-                const base = {
-                    description: this.f.description.trim(),
-                    account_id,
-                    card_id,
-                    category_id: this.f.category_id || null,
-                    tags,
-                    notes: this.f.notes || null,
-                    paid: card_id ? true : this.f.paid,
-                    ...(this.f.attachments.length || d.attachments?.length ? { attachments: this.f.attachments } : {}),
-                    ...(d.pays_card_id ? { pays_card_id: d.pays_card_id, invoice_date: d.invoice_date } : {}),
-                };
-                if (d.id && this.f.repeat === 'none') {
-                    await must(
-                        sb
-                            .from('transactions')
-                            .update({ ...base, amount: sign * total, date: this.f.date, reviewed: true })
-                            .eq('id', d.id),
-                    );
-                    firstId = d.id;
-                } else {
-                    const n = this.f.repeat === 'parcelado' ? Math.max(2, this.f.times) : this.f.repeat === 'fixo' ? 12 : 1;
-                    const group_id = n > 1 ? crypto.randomUUID() : null;
-                    const per = this.f.repeat === 'parcelado' ? Math.floor(total / n) : total;
-                    const rows = Array.from({ length: n }, (_, i) => ({
-                        ...base,
-                        amount: sign * (i === 0 && this.f.repeat === 'parcelado' ? total - per * (n - 1) : per),
-                        date: addMonths(this.f.date, i),
-                        paid: i === 0 ? base.paid : !!card_id,
-                        group_id,
-                        installment: this.f.repeat === 'parcelado' ? i + 1 : null,
-                        installments: this.f.repeat === 'parcelado' ? n : null,
-                        recurring: this.f.repeat === 'fixo',
-                        source: d.source ?? 'manual',
-                    }));
-                    // ponytail: "fixo" gera 12 meses; estender quando precisar (ou virar tabela de recorrências)
-                    if (d.id) {
-                        // já salvo: ele vira a 1ª (mantém ext_id do banco); insere os próximos antes, para uma falha não deixar só a 1ª
-                        const [first, ...rest] = rows;
-                        await must(sb.from('transactions').insert(rest));
-                        await must(
-                            sb
-                                .from('transactions')
-                                .update({ ...first, reviewed: true })
-                                .eq('id', d.id),
-                        );
-                        firstId = d.id;
-                    } else {
-                        const saved = await must(sb.from('transactions').insert(rows).select('id'));
-                        firstId = saved[0].id;
-                    }
-                }
-            }
-            // fecha assim que gravou; o resto do app se atualiza por trás (esperar a recarga travava o Salvar)
-            void this.store.load();
-            // anexo tirado (ou enviado e não salvo, como na transferência): sai do Storage se nenhum lançamento usa
-            void this.store.dropUnusedFiles([...(d.attachments ?? []), ...this.uploaded]);
-            this.uploaded = [];
-            // conta a pagar/receber: momento natural de oferecer o aviso no vencimento
-            const bill = !d.id && this.kind() !== 'transfer' && !!account_id && (!this.f.paid || this.f.repeat === 'fixo');
-            // lançou à mão sem banco conectado: momento natural de mostrar que dá para chegar sozinho (Open Finance)
-            const manual = !d.id && !this.inv() && this.kind() !== 'transfer' && (d.source ?? 'manual') === 'manual';
-            if (
-                !(bill && offerPush('Salvo. Quer um aviso no dia do vencimento?')) &&
-                !(
-                    manual &&
-                    offerBank('Salvo. Quer que os lançamentos cheguem sozinhos do banco? Conecte pelo Open Finance, grátis.', () =>
-                        this.router.navigate(['/ajustes'], { fragment: 'bancos' }),
-                    )
-                )
-            )
-                notify(
-                    d.id
-                        ? 'Alterações salvas'
-                        : this.inv()
-                          ? 'Fatura paga. Limite liberado.'
-                          : this.kind() === 'transfer'
-                            ? 'Transferência registrada'
-                            : 'Lançamento salvo',
-                );
-            if (d.id && this.kind() !== 'transfer' && this.f.category_id && this.f.category_id !== d.category_id)
-                void this.store.offerSameDesc({ id: d.id, description: this.f.description }, this.f.category_id);
-            if (another) {
-                // mantém tipo, conta e data; limpa o resto (como "salvar e incluir outro" do Meu Dinheiro)
-                Object.assign(this.f, { cents: 0, description: '', category_id: '', repeat: 'none', tags: '', notes: '', attachments: [] });
-                this.hints.set([]);
-                if (this.mobile) this.keypad.set(true);
-                else this.money()?.focus();
-                return;
-            }
-            this.closed.emit(firstId);
-        } finally {
-            this.busy.set(false);
+        if (!this.f.origin) return notify('Escolha a conta', { tone: 'error' });
+        const d = this.draft();
+        const transfer = this.kind() === 'transfer';
+        const description = this.f.description.trim();
+        if (!transfer && !description) {
+            this.keypad.set(false);
+            this.desc()?.nativeElement.focus();
+            return notify('Digite a descrição', { tone: 'error' });
         }
+        const op = transfer ? this.transferOp(total) : this.txOp(total, description);
+        if (!op) return notify('Escolha contas diferentes', { tone: 'error' });
+        this.busy.set(true);
+        const files = [...(d.attachments ?? []), ...this.uploaded];
+        this.uploaded = [];
+        const typed: TxDraft = { ...d, kind: this.kind(), typed: { ...this.f } };
+        const done = this.store.form()?.done;
+        const saving = this.store.commit(op.changes, op.run);
+        this.store.saving = saving;
+        saving.then(
+            () => {
+                // anexo tirado (ou enviado e não salvo, como na transferência): sai do Storage se nenhum lançamento usa
+                void this.store.dropUnusedFiles(files);
+                if (d.id && !transfer && this.f.category_id && this.f.category_id !== d.category_id)
+                    void this.store.offerSameDesc({ id: d.id, description }, typed.typed!.category_id);
+            },
+            () =>
+                notify('Não foi possível salvar. Nada do que você digitou se perdeu.', {
+                    tone: 'error',
+                    action: { label: 'Abrir', run: () => this.store.open(typed, done) },
+                }),
+        );
+        this.saidSaved();
+        if (another) {
+            // mantém tipo, conta e data; limpa o resto (como "salvar e incluir outro" do Meu Dinheiro)
+            Object.assign(this.f, { cents: 0, description: '', category_id: '', repeat: 'none', tags: '', notes: '', attachments: [] });
+            this.hints.set([]);
+            this.busy.set(false);
+            if (this.mobile) this.keypad.set(true);
+            else this.money()?.focus();
+            return;
+        }
+        this.closed.emit(op.id);
     }
+
+    /** aviso de salvo, ou um convite no lugar dele quando é o momento natural */
+    private saidSaved() {
+        const d = this.draft();
+        // conta a pagar/receber: oferecer o aviso no vencimento
+        const bill = !d.id && this.kind() !== 'transfer' && !!this.origin().account_id && (!this.f.paid || this.f.repeat === 'fixo');
+        // lançou à mão sem banco conectado: mostrar que dá para chegar sozinho (Open Finance)
+        const manual = !d.id && !this.inv() && this.kind() !== 'transfer' && (d.source ?? 'manual') === 'manual';
+        if (bill && offerPush('Salvo. Quer um aviso no dia do vencimento?')) return;
+        if (
+            manual &&
+            offerBank('Salvo. Quer que os lançamentos cheguem sozinhos do banco? Conecte pelo Open Finance, grátis.', () =>
+                this.router.navigate(['/ajustes'], { fragment: 'bancos' }),
+            )
+        )
+            return;
+        notify(
+            d.id
+                ? 'Alterações salvas'
+                : this.inv()
+                  ? 'Fatura paga. Limite liberado.'
+                  : this.kind() === 'transfer'
+                    ? 'Transferência registrada'
+                    : 'Lançamento salvo',
+        );
+    }
+
+    /** o que muda na tela, como gravar e o id do lançamento */
+    private transferOp(total: number): SaveOp | null {
+        const d = this.draft(),
+            { account_id } = this.origin(),
+            to = this.f.to;
+        if (!to || account_id === to) return null;
+        const description = this.f.description.trim() || 'Transferência',
+            date = this.f.date;
+        const leg = (out: boolean) => ({ description, date, amount: out ? -total : total, account_id: out ? account_id : to });
+        if (d.id && d.transfer_id) {
+            const transfer_id = d.transfer_id;
+            return {
+                id: d.id,
+                changes: [[d.id, leg(d.amount! < 0)]],
+                run: async () => {
+                    const legs = await must(sb.from('transactions').select('id, amount').eq('transfer_id', transfer_id));
+                    await Promise.all(
+                        legs.map((l) =>
+                            must(
+                                sb
+                                    .from('transactions')
+                                    .update(leg(l.amount < 0))
+                                    .eq('id', l.id),
+                            ),
+                        ),
+                    );
+                },
+            };
+        }
+        const transfer_id = crypto.randomUUID();
+        const rows = [true, false].map((out) => ({ id: crypto.randomUUID(), ...leg(out), transfer_id }));
+        return {
+            id: rows[0].id,
+            changes: rows.map((r) => [r.id, { ...NEW_TX, ...r }]),
+            run: () => must(sb.from('transactions').insert(rows)),
+        };
+    }
+
+    private txOp(total: number, description: string): SaveOp {
+        const d = this.draft(),
+            sign = this.kind() === 'income' ? 1 : -1,
+            { account_id, card_id } = this.origin(),
+            card = this.store.cards().find((c) => c.id === card_id);
+        const base = {
+            description,
+            account_id,
+            card_id,
+            category_id: this.f.category_id || null,
+            tags: this.tagList(),
+            notes: this.f.notes || null,
+            paid: card_id ? true : this.f.paid,
+            ...(this.f.attachments.length || d.attachments?.length ? { attachments: this.f.attachments } : {}),
+            ...(d.pays_card_id ? { pays_card_id: d.pays_card_id, invoice_date: d.invoice_date } : {}),
+        };
+        /** a fatura quem decide é o banco de dados (gatilho); na tela, a mesma regra até ele responder */
+        const onScreen = (date: string) =>
+            !card || (d.id && d.date === date && d.card_id === card.id)
+                ? {}
+                : { invoice_date: invoiceDue(date, card.closing_day, card.due_day) };
+        if (d.id && this.f.repeat === 'none') {
+            const id = d.id,
+                patch = { ...base, amount: sign * total, date: this.f.date, reviewed: true };
+            return {
+                id,
+                changes: [[id, { ...patch, ...onScreen(patch.date) }]],
+                run: () => must(sb.from('transactions').update(patch).eq('id', id)),
+            };
+        }
+        const n = this.f.repeat === 'parcelado' ? Math.max(2, this.f.times) : this.f.repeat === 'fixo' ? 12 : 1;
+        const group_id = n > 1 ? crypto.randomUUID() : null;
+        const per = this.f.repeat === 'parcelado' ? Math.floor(total / n) : total;
+        // ponytail: "fixo" gera 12 meses; estender quando precisar (ou virar tabela de recorrências)
+        const rows = Array.from({ length: n }, (_, i) => ({
+            // já salvo: ele vira a 1ª (mantém ext_id do banco)
+            id: i === 0 && d.id ? d.id : crypto.randomUUID(),
+            ...base,
+            amount: sign * (i === 0 && this.f.repeat === 'parcelado' ? total - per * (n - 1) : per),
+            date: addMonths(this.f.date, i),
+            paid: i === 0 ? base.paid : !!card_id,
+            group_id,
+            installment: this.f.repeat === 'parcelado' ? i + 1 : null,
+            installments: this.f.repeat === 'parcelado' ? n : null,
+            recurring: this.f.repeat === 'fixo',
+            source: d.source ?? 'manual',
+        }));
+        const [{ id, ...first }, ...rest] = rows;
+        return {
+            id,
+            changes: rows.map((r) => [r.id, { ...NEW_TX, ...r, ...onScreen(r.date) }]),
+            run: async () => {
+                if (!d.id) return must(sb.from('transactions').insert(rows));
+                // insere as próximas antes, para uma falha não deixar só a 1ª
+                await must(sb.from('transactions').insert(rest));
+                return must(
+                    sb
+                        .from('transactions')
+                        .update({ ...first, reviewed: true })
+                        .eq('id', id),
+                );
+            },
+        };
+    }
+    private tagList = () =>
+        this.f.tags
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean);
 
     /** Data futura nasce "a pagar"/"a receber": o dinheiro ainda não saiu (o banco confirma na sincronização). Dá para trocar no polegar. */
     setDate(v: string) {
@@ -876,10 +971,7 @@ export class TxForm implements OnInit {
             category_id: this.f.category_id || null,
             notes: this.f.notes || null,
             ...this.origin(),
-            tags: this.f.tags
-                .split(',')
-                .map((t) => t.trim())
-                .filter(Boolean),
+            tags: this.tagList(),
         };
         this.store.form.set(null); // recria o formulário
         setTimeout(() => this.store.open(draft));

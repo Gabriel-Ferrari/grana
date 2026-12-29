@@ -5,7 +5,7 @@ import { Store, Theme, asking, authError, enablePush, hidden, notify, onBack, sb
 import { Icon } from './shared/ui/icon';
 import { SheetDrag } from './shared/ui/sheet';
 import { TxForm } from './features/transactions/tx-form';
-import { bankCount, pluggySync } from './features/banks/pluggy';
+import { bankCount, bankSync, bankSyncPct, pluggySync, syncSummary } from './features/banks/pluggy';
 
 const NAV = [
     { to: '/', label: 'Início', icon: 'home', exact: true },
@@ -188,6 +188,21 @@ const NAV = [
                 <button (click)="logout()"><g-icon name="logout" />Sair</button>
             </div>
 
+            @if (bankSync(); as s) {
+                <!-- bancos atualizando: barra fina no topo em qualquer tela, sem tampar nada -->
+                <div
+                    class="sync-bar"
+                    [class.sync-full]="bankSyncPct() === 100"
+                    role="progressbar"
+                    aria-label="Atualizando bancos"
+                    aria-valuemin="0"
+                    [attr.aria-valuemax]="s.total"
+                    [attr.aria-valuenow]="s.done.length"
+                    animate.leave="bye"
+                >
+                    <i [style.scale]="bankSyncPct() / 100 + ' 1'"></i>
+                </div>
+            }
             <main><router-outlet /></main>
 
             <nav class="tabbar" aria-label="Principal">
@@ -321,6 +336,8 @@ export class App {
     badge = (to: string) => (to === '/notificacoes' ? this.store.pending() : to === '/revisar' ? this.store.toReview() : 0);
     toast = toast;
     asking = asking;
+    bankSync = bankSync;
+    bankSyncPct = bankSyncPct;
     /** folha do "Mais" (celular) */
     more = signal(false);
     mobile = matchMedia('(max-width: 860px)').matches;
@@ -423,7 +440,10 @@ export class App {
             const { data } = await sb.from('pluggy_items').select('last_sync_at');
             if (data) bankCount.set(data.length);
             const stale = (data ?? []).some((i) => !i.last_sync_at || Date.now() - Date.parse(i.last_sync_at) > 12 * 3600e3);
-            if (stale && (await pluggySync())) await this.store.load();
+            const r = stale && (await pluggySync());
+            if (!r) return;
+            await this.store.load();
+            if (r.inserted) notify(syncSummary(r), { action: { label: 'Ver', run: () => this.router.navigateByUrl('/revisar') } });
         });
     }
 

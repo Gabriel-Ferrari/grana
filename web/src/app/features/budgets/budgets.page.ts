@@ -18,9 +18,10 @@ import {
     today,
 } from '../../core';
 import { Icon } from '../../shared/ui/icon';
+import { Skeleton } from '../../shared/ui/skeleton';
 
 @Component({
-    imports: [BrlPipe, FormsModule, Meter, Icon],
+    imports: [BrlPipe, FormsModule, Meter, Icon, Skeleton],
     template: `
         <div class="page-title reveal">
             <h1>Limites de gasto</h1>
@@ -38,7 +39,7 @@ import { Icon } from '../../shared/ui/icon';
         <section class="panel hero reveal">
             <span class="muted">Gasto nas categorias com limite</span>
             <div class="hero-value" style="font-size:clamp(2rem,5vw,2.8rem)">
-                {{ totalUsed() | brl }} <span style="font-size:.45em;font-weight:600" class="muted">de {{ totalLimit() | brl }}</span>
+                {{ totalUsed() | brl }}&ngsp;<span style="font-size:.45em;font-weight:600" class="muted">de {{ totalLimit() | brl }}</span>
             </div>
             @if (totalLimit()) {
                 <p style="margin:.1rem 0 .3rem;font-weight:650" [class.neg]="totalUsed() > totalLimit()">
@@ -74,16 +75,26 @@ import { Icon } from '../../shared/ui/icon';
                                     sem gasto em {{ prevLabel() }}
                                 }
                             </span>
-                            <button class="btn ghost" style="font-size:.78rem;padding:.2rem .4rem" (click)="remove(b.category_id, b.name)">
+                            <button
+                                class="btn ghost"
+                                style="font-size:.78rem;padding:.2rem .4rem;margin-right:-.4rem"
+                                (click)="remove(b.category_id, b.name)"
+                            >
                                 <g-icon name="close" [size]="15" />remover
                             </button>
                         </div>
                     </div>
                 } @empty {
-                    <div class="empty-state">
-                        <g-icon name="track_changes" />
-                        <div><b>Nenhum limite ainda</b>Defina quanto quer gastar por mês numa categoria — vale para todos os meses.</div>
-                    </div>
+                    @if (loading()) {
+                        <g-skeleton [rows]="4" />
+                    } @else {
+                        <div class="empty-state">
+                            <g-icon name="track_changes" />
+                            <div>
+                                <b>Nenhum limite ainda</b>Defina quanto quer gastar por mês numa categoria — vale para todos os meses.
+                            </div>
+                        </div>
+                    }
                 }
             </div>
         </section>

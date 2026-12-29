@@ -1,15 +1,16 @@
 import { Component, ElementRef, afterRenderEffect, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { Meter } from '../../shared/ui/charts';
-import { BrlPipe, Card, DmyPipe, Invoice, Store, Tx, catIcon, monthLabel, must, sb, today } from '../../core';
+import { BrlPipe, Card, DmyPipe, Invoice, Store, Tx, cached, catIcon, monthLabel, must, sb, swr, today } from '../../core';
 import { Icon } from '../../shared/ui/icon';
+import { Skeleton } from '../../shared/ui/skeleton';
 import { BankLogo, networkLogo, bankColor } from '../../shared/banks';
 import { invoiceClosing, invoiceStatus } from './invoice';
 
 type Inv = Invoice & { due: number; running_due: number };
 
 @Component({
-    imports: [BrlPipe, DmyPipe, RouterLink, Icon, Meter, BankLogo],
+    imports: [BrlPipe, DmyPipe, RouterLink, Icon, Meter, BankLogo, Skeleton],
     host: { class: 'cards-page' },
     template: `
         <div class="page-title reveal">
@@ -17,7 +18,9 @@ type Inv = Invoice & { due: number; running_due: number };
             <a class="btn" routerLink="/ajustes" [queryParams]="{ novo: 'cards' }"><g-icon name="add" [size]="18" />Novo cartão</a>
         </div>
 
-        @if (!cards().length) {
+        @if (!store.loaded() && !cards().length) {
+            <section class="panel"><g-skeleton [rows]="5" /></section>
+        } @else if (!cards().length) {
             <section class="panel empty-state">
                 <g-icon name="credit_card" />
                 <div>
@@ -74,7 +77,7 @@ type Inv = Invoice & { due: number; running_due: number };
                             · fatura {{ c.current_invoice_date | dmy: true }} <b [class]="'inv-' + status(c).tone">{{ status(c).text }}</b>
                         }
                     </p>
-                    <a class="btn ghost sm" routerLink="/ajustes" [queryParams]="{ cartao: c.id }"
+                    <a class="btn ghost sm flush" routerLink="/ajustes" [queryParams]="{ cartao: c.id }"
                         ><g-icon name="edit" [size]="16" />Editar cartão</a
                     >
                 </div>
@@ -197,10 +200,14 @@ type Inv = Invoice & { due: number; running_due: number };
                             }
                         </div>
                     } @empty {
-                        <div class="empty-state">
-                            <g-icon name="receipt_long" />
-                            <div><b>Fatura vazia</b>Compras feitas até o dia {{ c.closing_day }} entram aqui.</div>
-                        </div>
+                        @if (loadingTx()) {
+                            <g-skeleton [rows]="5" />
+                        } @else {
+                            <div class="empty-state">
+                                <g-icon name="receipt_long" />
+                                <div><b>Fatura vazia</b>Compras feitas até o dia {{ c.closing_day }} entram aqui.</div>
+                            </div>
+                        }
                     }
                 </section>
             }
@@ -215,12 +222,25 @@ export class Cards {
     status = (c: Card) => invoiceStatus(c.current_invoice_date, c.closing_day, c.due_day, this.hoje);
     cards = computed(() => this.store.cards().filter((x) => !x.archived));
     card = computed(() => this.cards().find((x) => x.id === this.c()) ?? this.cards()[0]);
-    invoices = signal<Inv[]>([]);
+    private cardId = computed(() => this.card()?.id);
+    private fetchedInv = signal<Inv[]>([]);
+    invoices = computed(() => this.fetchedInv().filter((i) => i.card_id === this.card()?.id));
     inv = signal('');
     sel = computed(
-        () => this.invoices().find((i) => i.invoice_date === (this.inv() || this.card()?.current_invoice_date)) ?? this.invoices()[0],
+        () => this.invoices().find((i) => i.invoice_date === (this.inv() || this.card()?.current_invoice_date)) ?? this.invoices().at(-1),
     );
-    txs = signal<Tx[]>([]);
+    private fetchedTx = signal<Tx[]>([]);
+    /** compras e pagamentos da fatura em foco, com as alterações de agora */
+    private rows = computed(() => {
+        const i = this.sel();
+        if (!i) return [];
+        return this.store.live(this.fetchedTx(), (t) => (t.card_id ?? t.pays_card_id) === i.card_id && t.invoice_date === i.invoice_date);
+    });
+    txs = computed(() =>
+        this.rows()
+            .filter((t) => t.card_id)
+            .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+    );
     txDays = computed(() => {
         const m = new Map<string, Tx[]>();
         for (const t of this.txs()) m.set(t.date, [...(m.get(t.date) ?? []), t]);
@@ -231,10 +251,10 @@ export class Cards {
             label: new Date(date + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'short' }),
         }));
     });
-    payments = signal<Tx[]>([]);
+    payments = computed(() => this.rows().filter((t) => !t.card_id));
     /** dívida (+) ou crédito (−) que veio das faturas anteriores: running_due = anterior + gastos − pagamentos */
     carry = (i: Inv) => i.running_due - i.total + i.paid;
-    loadingTx = signal(false);
+    loadingTx = signal(true);
     closing = (i: Inv) => {
         const c = this.card();
         return c ? invoiceClosing(i.invoice_date, c.closing_day, c.due_day) : '';
@@ -250,19 +270,13 @@ export class Cards {
     constructor() {
         effect(() => {
             this.store.version();
-            const c = this.card();
-            untracked(() => {
-                if (!c) return;
-                this.fetch(c.id);
-            });
-        });
-        effect(() => {
-            const i = this.sel();
-            untracked(() => this.fetchTxs(i));
+            const id = this.cardId(),
+                inv = this.inv();
+            untracked(() => id && this.fetch(id, inv));
         });
         // cartão selecionado por toque ou ?c= vai para o centro do trilho
         afterRenderEffect(() => {
-            this.card();
+            this.cardId();
             const rail = this.oneUp();
             const on = rail?.querySelector('.cc.on');
             // scrollTo, não scrollBy: scrollBy faz snap na direção do delta e pularia para o cartão vizinho
@@ -301,40 +315,45 @@ export class Cards {
         this.router.navigate([], { queryParams: { c: id }, replaceUrl: true });
     }
 
-    async fetch(cardId: string) {
-        const all = (await must(
-            sb.from('invoices').select('*').eq('card_id', cardId).order('invoice_date', { ascending: false }).limit(24),
-        )) as Inv[];
-        this.invoices.set(all.reverse()); // antigas à esquerda, futuras à direita
-        setTimeout(
-            () => document.querySelector('.inv-strip .on')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }),
-            60,
-        );
-    }
-
-    private shownInv = '';
-    async fetchTxs(i: Inv | undefined) {
-        if (!i) {
-            this.payments.set([]);
-            return this.txs.set([]);
-        }
-        const key = i.card_id + i.invoice_date;
-        if (key !== this.shownInv) this.loadingTx.set(true); // outra fatura; recarga depois de uma alteração não esmaece
-        this.shownInv = key;
-        const [txs, pays] = await Promise.all([
-            must(
-                sb
-                    .from('transactions')
-                    .select('*')
-                    .eq('card_id', i.card_id)
-                    .eq('invoice_date', i.invoice_date)
-                    .order('date', { ascending: false }),
-            ),
-            must(sb.from('transactions').select('*').eq('pays_card_id', i.card_id).eq('invoice_date', i.invoice_date).order('date')),
-        ]);
-        this.txs.set(txs as Tx[]);
-        this.payments.set(pays as Tx[]);
-        this.loadingTx.set(false);
+    private shownKey = '';
+    /** faturas e compras juntas (uma ida à rede); a fatura em foco já é conhecida pelo cartão */
+    async fetch(cardId: string, inv: string) {
+        const key = `card:${cardId}:${inv}`;
+        if (!cached(key)) this.loadingTx.set(true);
+        const guess = inv || this.card()!.current_invoice_date;
+        const rows = (date: string) =>
+            Promise.all([
+                must(
+                    sb.from('transactions').select('*').eq('card_id', cardId).eq('invoice_date', date).order('date', { ascending: false }),
+                ),
+                must(sb.from('transactions').select('*').eq('pays_card_id', cardId).eq('invoice_date', date).order('date')),
+            ]);
+        await swr(
+            key,
+            async () => {
+                const [all, first] = await Promise.all([
+                    must(sb.from('invoices').select('*').eq('card_id', cardId).order('invoice_date', { ascending: false }).limit(24)),
+                    rows(guess),
+                ]);
+                const list = (all as Inv[]).reverse(); // antigas à esquerda, futuras à direita
+                const last = list.at(-1)?.invoice_date;
+                // sem compra na fatura atual: a tela mostra a última (ver sel)
+                return { list, rows: !last || list.some((i) => i.invoice_date === guess) ? first : await rows(last) };
+            },
+            ({ list, rows: [txs, pays] }) => {
+                if (this.cardId() !== cardId || this.inv() !== inv) return; // resposta de um cartão que já não está na tela
+                this.fetchedInv.set(list);
+                this.fetchedTx.set([...txs, ...pays] as Tx[]);
+                this.loadingTx.set(false);
+            },
+        ).catch(() => this.loadingTx.set(false)); // o erro já apareceu
+        if (key === this.shownKey) return; // recarga depois de uma alteração não mexe na rolagem
+        this.shownKey = key;
+        setTimeout(() => {
+            const strip = document.querySelector('.inv-strip'),
+                on = strip?.querySelector('.on');
+            if (strip && on) strip.scrollTo({ left: strip.scrollLeft + this.offCenter(strip, on), behavior: 'smooth' });
+        }, 60);
     }
 
     /** Pagar fatura (Organizze): abre a folha de lançamento com o valor a pagar, a conta do cartão e hoje; dá para editar tudo */

@@ -20,12 +20,13 @@ import {
     allRows,
 } from '../../core';
 import { Icon } from '../../shared/ui/icon';
+import { Skeleton } from '../../shared/ui/skeleton';
 import { ChipOption, ChipSelect } from '../../shared/ui/fields';
 
 type Inv = Invoice & { due: number; running_due: number };
 
 @Component({
-    imports: [BrlPipe, FormsModule, Icon, ChipSelect],
+    imports: [BrlPipe, FormsModule, Icon, ChipSelect, Skeleton],
     template: `
         <div class="tx-toolbar reveal">
             <div class="row" style="gap:.4rem;flex-wrap:wrap">
@@ -232,20 +233,24 @@ type Inv = Invoice & { due: number; running_due: number };
                                         <g-icon name="thumb_up" [size]="18" [fill]="t.paid" />
                                     </button>
                                 } @else {
-                                    <span style="width:30px;flex:none"></span>
+                                    <span class="paid-gap"></span>
                                 }
                             </div>
                         </div>
                     }
                 </div>
             } @empty {
-                <div class="empty-state">
-                    <g-icon name="receipt_long" />
-                    <div>
-                        <b>{{ search() || catSel() || origin() ? 'Nada com esses filtros' : 'Nenhum lançamento neste mês' }}</b> Aperte
-                        <kbd>D</kbd> para despesa, <kbd>R</kbd> para receita, ou ative o coletor no celular para lançar sozinho.
+                @if (loading()) {
+                    <g-skeleton [rows]="7" />
+                } @else {
+                    <div class="empty-state">
+                        <g-icon name="receipt_long" />
+                        <div>
+                            <b>{{ search() || catSel() || origin() ? 'Nada com esses filtros' : 'Nenhum lançamento neste mês' }}</b> Aperte
+                            <kbd>D</kbd> para despesa, <kbd>R</kbd> para receita, ou ative o coletor no celular para lançar sozinho.
+                        </div>
                     </div>
-                </div>
+                }
             }
         </section>
 
@@ -414,7 +419,16 @@ export class Transactions {
             }))
             .sort((a, b) => (a.group! > b.group! ? -1 : a.group! < b.group! ? 1 : 0)),
     ]);
-    rows = signal<Tx[]>([]);
+    private fetched = signal<Tx[]>([]);
+    /** o que veio da rede + alterações de agora, na ordem do Organizze: dia 1 primeiro; no dia, o último lançado primeiro */
+    rows = computed(() => {
+        const { from, to } = this.range(),
+            [t, id] = this.origin().split(':');
+        const newest = (x: Tx) => x.created_at ?? '~';
+        return this.store
+            .live(this.fetched(), (x) => x.date >= from && x.date <= to && (!t || (t === 'a' ? x.account_id === id : x.card_id === id)))
+            .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : newest(a) < newest(b) ? 1 : newest(a) > newest(b) ? -1 : 0));
+    });
     loading = signal(true);
 
     label = computed(() => {
@@ -575,8 +589,11 @@ export class Transactions {
             .map((t) => t.id);
         if (!ids.length) return notify(`Nenhum selecionado aceita "${cat.name}"`, { tone: 'error' });
         this.sel.set(this.empty);
-        await this.store.withUndo(`${ids.length} em ${cat.name}`, { column: 'id', value: ids }, () =>
-            must(sb.from('transactions').update({ category_id: id, reviewed: true }).in('id', ids)),
+        await this.store.withUndo(
+            `${ids.length} em ${cat.name}`,
+            { column: 'id', value: ids },
+            () => must(sb.from('transactions').update({ category_id: id, reviewed: true }).in('id', ids)),
+            { category_id: id, reviewed: true },
         );
     }
     async bulkPaid() {
@@ -584,8 +601,11 @@ export class Transactions {
             ids = this.selRows().map((t) => t.id);
         this.sel.set(this.empty);
         const s = ids.length > 1 ? 's' : '';
-        await this.store.withUndo(`${ids.length} marcado${s} como ${paid ? 'pago' : 'pendente'}${s}`, { column: 'id', value: ids }, () =>
-            must(sb.from('transactions').update({ paid }).in('id', ids)),
+        await this.store.withUndo(
+            `${ids.length} marcado${s} como ${paid ? 'pago' : 'pendente'}${s}`,
+            { column: 'id', value: ids },
+            () => must(sb.from('transactions').update({ paid }).in('id', ids)),
+            { paid },
         );
     }
     async bulkDelete() {
@@ -615,10 +635,10 @@ export class Transactions {
         this.cash.set(on);
         localStorage.setItem('grana.cash', on ? '1' : '0');
     }
-    /** excluído: desliza e fecha o espaço; trocar de mês ou filtro tira na hora (animar a lista toda saindo embolava) */
+    /** saiu por ação (excluído, pago com filtro em Pendentes): desliza e fecha o espaço; trocar de mês ou filtro tira na hora (animar a lista toda saindo embolava) */
     leave(e: AnimationCallbackEvent, t: Tx) {
         const el = e.target as HTMLElement;
-        if (this.store.alive(t)) return e.animationComplete();
+        if (!this.store.touched(t)) return e.animationComplete();
         el.classList.add('out');
         const done = () => e.animationComplete();
         Promise.all(el.getAnimations().map((a) => a.finished)).then(done, done);
@@ -638,7 +658,6 @@ export class Transactions {
             : this.rows();
         return base.filter(
             (t) =>
-                this.store.alive(t) &&
                 (!q || t.description.toLowerCase().includes(q) || t.tags.some((g) => g.toLowerCase().includes(q))) &&
                 (!cat ||
                     (cat === 'none'
@@ -701,8 +720,11 @@ export class Transactions {
         });
     }
 
+    private view = '';
     async fetch(month: string, until: string, origin: string) {
-        this.sel.set(this.empty);
+        const view = [month, until, origin].join();
+        if (view !== this.view) this.sel.set(this.empty); // recarga depois de uma alteração mantém a seleção
+        this.view = view;
         const [t, id] = origin.split(':');
         const page = (a: number, b: number) => {
             let q = sb.from('transactions').select('*').gte('date', month).lte('date', until);
@@ -733,13 +755,14 @@ export class Transactions {
                     ids.length ? must(sb.rpc('paid_sum_after', { p_accounts: ids, p_after: end })) : Promise.resolve(0),
                 ]),
             ([rows, invs, pend, after]) => {
+                if (view !== this.view) return; // resposta de um mês que já não está na tela
                 this.afterSum.set(after as number);
-                this.rows.set(rows as Tx[]);
+                this.fetched.set(rows as Tx[]);
                 this.invs.set(invs as Inv[]);
                 this.pend.set(pend as { amount: number; account_id: string }[]);
                 this.loading.set(false);
             },
-        );
+        ).catch(() => this.loading.set(false)); // o erro já apareceu
     }
 
     setParam(key: string, value: string) {
@@ -770,9 +793,12 @@ export class Transactions {
     }
 
     async togglePaid(t: Tx) {
-        this.rows.update((l) => l.map((x) => (x.id === t.id ? { ...x, paid: !t.paid } : x))); // otimista
-        await this.store.withUndo(t.paid ? 'Marcado como pendente' : 'Marcado como pago', { column: 'id', value: t.id }, () =>
-            must(sb.from('transactions').update({ paid: !t.paid }).eq('id', t.id)),
+        const paid = !t.paid;
+        await this.store.withUndo(
+            paid ? 'Marcado como pago' : 'Marcado como pendente',
+            { column: 'id', value: t.id },
+            () => must(sb.from('transactions').update({ paid }).eq('id', t.id)),
+            { paid },
         );
     }
 }

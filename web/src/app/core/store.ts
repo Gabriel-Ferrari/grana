@@ -4,7 +4,7 @@ import type { TxDraft } from '../features/transactions/tx-form';
 import { Account, Card, Category, Tx, byPosition } from './models';
 import { must, sb } from './supabase';
 import { ask, notify } from './ui-state';
-import { clearCache } from './cache';
+import { clearCache, edit, edits, forget, isWriting, live, write } from './cache';
 
 /** Estado compartilhado: sessão, cadastros e o formulário de lançamento (aberto de qualquer tela). */
 @Injectable({ providedIn: 'root' })
@@ -21,19 +21,14 @@ export class Store {
     form = signal<{ draft: TxDraft; done?: (id: string | null) => void } | null>(null);
     /** chegou pelo link de "esqueci minha senha": pedir senha nova */
     recovery = signal(false);
-    /** ids (e transfer_id) excluídos agora: as listas tiram na hora, sem esperar a rede; volta se falhar ou no Desfazer */
-    deleted = signal<ReadonlySet<string>>(new Set());
-    alive = (t: Pick<Tx, 'id'> & { transfer_id?: string | null }) => !this.deleted().has(t.id) && !this.deleted().has(t.transfer_id ?? '');
-    private hide(ids: string[], on: boolean) {
-        this.deleted.update((s) => {
-            const n = new Set(s);
-            for (const id of ids) {
-                if (on) n.add(id);
-                else n.delete(id);
-            }
-            return n;
-        });
-    }
+    /** contas, cartões e categorias já vieram uma vez: antes disso, lista vazia não quer dizer "nenhum" */
+    loaded = signal(false);
+    /** linhas da rede com as alterações ainda não confirmadas por cima (ver core/cache) */
+    live = live;
+    /** mudou agora por uma ação nesta tela? As listas animam só essas saindo; trocar de mês ou filtro não anima */
+    touched = (t: Pick<Tx, 'id'> & { transfer_id?: string | null }) => edits().has(t.id) || edits().has(t.transfer_id ?? '');
+    /** última gravação do formulário (que fecha antes dela terminar), para quem depende do lançamento já existir no banco */
+    saving: Promise<unknown> = Promise.resolve();
 
     catById = computed(() => new Map(this.categories().map((c) => [c.id, c])));
     originName = computed(() => {
@@ -60,13 +55,18 @@ export class Store {
     private async setSession(s: Session | null) {
         const changed = s?.user.id !== this.session()?.user.id;
         this.session.set(s);
-        if (changed) clearCache();
+        if (changed) {
+            clearCache();
+            edits.set(new Map()); // alterações de quem saiu não aparecem para quem entrou
+            this.loaded.set(false);
+        }
         if (s && changed) await this.load();
         this.ready.set(true);
     }
 
     async load() {
         clearCache(); // algo mudou: as telas buscam de novo sem mostrar o resultado guardado (velho)
+        this.version.update((v) => v + 1); // a tela busca junto com os saldos, não depois deles
         const [a, c, k, n, r] = await Promise.all([
             sb.from('account_balances').select('*').order('name'),
             sb.from('card_status').select('*').order('name'),
@@ -74,12 +74,26 @@ export class Store {
             sb.from('notifications').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
             sb.from('transactions').select('id', { count: 'exact', head: true }).eq('reviewed', false),
         ]);
-        this.accounts.set(((a.data ?? []) as Account[]).sort(byPosition));
-        this.cards.set(((c.data ?? []) as Card[]).sort(byPosition));
-        this.categories.set(((k.data ?? []) as Category[]).sort(byPosition));
-        this.pending.set(n.count ?? 0);
-        this.toReview.set(r.count ?? 0);
-        this.version.update((v) => v + 1);
+        // falhou (sem sinal): fica o que já estava na tela, em vez de contas e saldos sumirem
+        if (a.data) this.accounts.set((a.data as Account[]).sort(byPosition));
+        if (c.data) this.cards.set((c.data as Card[]).sort(byPosition));
+        if (k.data) this.categories.set((k.data as Category[]).sort(byPosition));
+        if (!n.error) this.pending.set(n.count ?? 0);
+        if (!r.error) this.toReview.set(r.count ?? 0);
+        this.loaded.set(true);
+    }
+
+    /** Grava com a tela já mudada (`changes`). Falhou: desfaz na tela. No fim recarrega uma vez só, quando a última terminar. */
+    async commit<T>(changes: [string, Partial<Tx> | null][], work: () => PromiseLike<T>): Promise<T> {
+        edit(changes);
+        try {
+            return await write(work());
+        } catch (e) {
+            forget(changes.map(([id]) => id));
+            throw e;
+        } finally {
+            if (!isWriting()) void this.load();
+        }
     }
 
     /** Trocou a categoria? Oferece aplicar aos outros com a mesma descrição. Vira "regra" de graça: o lançamento
@@ -106,8 +120,11 @@ export class Store {
             action: {
                 label: 'Aplicar',
                 run: () =>
-                    this.withUndo(`${ids.length} em ${cat.name}`, { column: 'id', value: ids }, () =>
-                        must(sb.from('transactions').update({ category_id: cat.id, reviewed: true }).in('id', ids)),
+                    this.withUndo(
+                        `${ids.length} em ${cat.name}`,
+                        { column: 'id', value: ids },
+                        () => must(sb.from('transactions').update({ category_id: cat.id, reviewed: true }).in('id', ids)),
+                        { category_id: cat.id, reviewed: true },
                     ),
             },
         });
@@ -125,19 +142,18 @@ export class Store {
 
     /** Para revisar (Início e página própria): troca a categoria e oferece aplicar aos outros com a mesma descrição. */
     async setCat(t: { id: string; description: string }, category_id: string) {
-        await must(
-            sb
-                .from('transactions')
-                .update({ category_id: category_id || null })
-                .eq('id', t.id),
-        );
+        const patch = { category_id: category_id || null };
+        await this.commit([[t.id, patch]], () => must(sb.from('transactions').update(patch).eq('id', t.id)));
         void this.offerSameDesc(t, category_id);
     }
 
     /** Para revisar: aprova, com Desfazer. */
     approve(t: { id: string; description: string }) {
-        return this.withUndo(`${t.description} aprovado`, { column: 'id', value: t.id }, () =>
-            must(sb.from('transactions').update({ reviewed: true }).eq('id', t.id)),
+        return this.withUndo(
+            `${t.description} aprovado`,
+            { column: 'id', value: t.id },
+            () => must(sb.from('transactions').update({ reviewed: true }).eq('id', t.id)),
+            { reviewed: true },
         );
     }
 
@@ -172,76 +188,80 @@ export class Store {
             if (scope === 'next') q = q.gte('date', t.date!);
             target = { column: 'id', value: (await must(q)).map((r) => r.id as string) };
         }
-        const gone = Array.isArray(target.value) ? target.value : [target.value];
-        this.hide(gone, true);
-        void this.withUndo(scope === 'one' ? 'Lançamento excluído' : 'Lançamentos excluídos', target, () =>
-            must(
-                Array.isArray(target.value)
-                    ? sb.from('transactions').delete().in('id', target.value)
-                    : sb.from('transactions').delete().eq(target.column, target.value),
-            ),
-        ).catch(() => this.hide(gone, false));
+        void this.withUndo(
+            scope === 'one' ? 'Lançamento excluído' : 'Lançamentos excluídos',
+            target,
+            () =>
+                must(
+                    Array.isArray(target.value)
+                        ? sb.from('transactions').delete().in('id', target.value)
+                        : sb.from('transactions').delete().eq(target.column, target.value),
+                ),
+            null,
+        );
         return true;
     }
 
     /** Excluir vários (seleção em lote), com Desfazer; transferência sai com as duas pernas. */
     async removeMany(rows: Pick<Tx, 'id' | 'transfer_id'>[]) {
         const tids = [...new Set(rows.map((t) => t.transfer_id).filter((x): x is string => !!x))];
-        let ids = rows.map((t) => t.id);
-        const gone = [...ids, ...tids];
-        this.hide(gone, true);
+        const picked = rows.map((t) => t.id);
+        edit([...picked, ...tids].map((id) => [id, null])); // some já; a outra perna ainda precisa da rede
+        let ids = picked;
         try {
-            if (tids.length)
-                ids = [
-                    ...new Set([
-                        ...ids,
-                        ...(await must(sb.from('transactions').select('id').in('transfer_id', tids))).map((r) => r.id as string),
-                    ]),
-                ];
-            await this.withUndo(`${ids.length} ${ids.length > 1 ? 'excluídos' : 'excluído'}`, { column: 'id', value: ids }, () =>
-                must(sb.from('transactions').delete().in('id', ids)),
-            );
+            if (tids.length) {
+                const legs = await must(sb.from('transactions').select('id').in('transfer_id', tids));
+                ids = [...new Set([...picked, ...legs.map((r) => r.id as string)])];
+            }
         } catch {
-            this.hide(gone, false); // o erro já apareceu (must)
+            return forget([...picked, ...tids]); // o erro já apareceu (must)
         }
+        await this.withUndo(
+            `${ids.length} ${ids.length > 1 ? 'excluídos' : 'excluído'}`,
+            { column: 'id', value: ids },
+            () => must(sb.from('transactions').delete().in('id', ids)),
+            null,
+        );
+        forget(tids);
     }
 
-    /** Alteração com "Desfazer": guarda as linhas antes, aplica, oferece restaurar. O aviso sai na hora (a tela já mudou,
-     *  otimista) e a rede corre atrás; se falhar, o erro substitui o aviso e recarrega para a tela voltar ao certo. */
+    /** Alteração com "Desfazer": a tela e o aviso mudam no toque (`patch`; null = excluir) e a rede corre atrás.
+     *  Se falhar, o erro substitui o aviso e a tela volta ao que era. */
     async withUndo(
         text: string,
-        ids: { column: 'id' | 'transfer_id' | 'group_id'; value: string | string[]; fromDate?: string },
+        ids: { column: 'id' | 'transfer_id'; value: string | string[] },
         apply: () => PromiseLike<unknown>,
+        patch: Partial<Tx> | null,
     ) {
-        const work = (async () => {
-            let q = sb.from('transactions').select('*');
-            q = Array.isArray(ids.value) ? q.in(ids.column, ids.value) : q.eq(ids.column, ids.value);
-            if (ids.fromDate) q = q.gte('date', ids.fromDate);
-            const before = await must(q);
-            await apply();
-            return before;
-        })();
+        const keys = [ids.value].flat();
+        const work = this.commit(
+            keys.map((id) => [id, patch]),
+            async () => {
+                const q = sb.from('transactions').select('*');
+                const before = (await must(Array.isArray(ids.value) ? q.in(ids.column, ids.value) : q.eq(ids.column, ids.value))) as Tx[];
+                await apply();
+                return before;
+            },
+        );
         notify(text, {
             action: {
                 label: 'Desfazer',
                 run: async () => {
+                    forget(keys);
                     const before = await work.catch(() => null);
                     if (!before) return;
-                    this.deleted.set(new Set()); // as linhas voltam com os mesmos ids
-                    await must(sb.from('transactions').upsert(before));
-                    await this.load();
                     notify('Desfeito');
+                    await this.commit(
+                        before.map((t) => [t.id, t]),
+                        () => must(sb.from('transactions').upsert(before)),
+                    ).catch(() => {}); // o erro já apareceu (must)
                 },
             },
         });
-        const before = await work.catch((e) => {
-            void this.load();
-            throw e;
-        });
-        await this.load();
+        const before = await work.catch(() => null); // o erro já apareceu (must)
         // anexos de lançamento excluído saem do Storage depois do Desfazer (desfez: voltam a ser usados e ficam)
         // shortcut: fechar o app nesses 10 s deixa o arquivo órfão; limpar no servidor (cron) se isso pesar no 1 GB
-        const files = before.flatMap((r) => (r.attachments ?? []) as string[]);
+        const files = (before ?? []).flatMap((r) => r.attachments ?? []);
         if (files.length) setTimeout(() => void this.dropUnusedFiles(files), 10_000);
     }
 }
