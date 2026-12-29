@@ -1,16 +1,15 @@
 import { Component, ElementRef, afterRenderEffect, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { Meter } from '../../shared/ui/charts';
-import { BrlPipe, Card, DmyPipe, Invoice, Store, Tx, cached, catIcon, monthLabel, must, sb, swr, today } from '../../core';
+import { BrlPipe, DmyPipe, Invoice, Store, Tx, cached, catIcon, monthLabel, must, sb, swr, today } from '../../core';
 import { Icon } from '../../shared/ui/icon';
 import { Skeleton } from '../../shared/ui/skeleton';
 import { BankLogo, networkLogo, bankColor } from '../../shared/banks';
-import { invoiceClosing, invoiceStatus } from './invoice';
+import { invoiceStatus } from './invoice';
 
 type Inv = Invoice & { due: number; running_due: number };
 
 @Component({
-    imports: [BrlPipe, DmyPipe, RouterLink, Icon, Meter, BankLogo, Skeleton],
+    imports: [BrlPipe, DmyPipe, RouterLink, Icon, BankLogo, Skeleton],
     host: { class: 'cards-page' },
     template: `
         <div class="page-title reveal">
@@ -56,32 +55,45 @@ type Inv = Invoice & { due: number; running_due: number };
                         </span>
                     </div>
                     <div class="cc-foot">
-                        <span
-                            >Disponível<b>{{ c.available | brl }}</b></span
-                        >
-                        <span style="text-align:right"
-                            >Fatura {{ c.current_invoice_date | dmy: true }}<b>{{ c.current_invoice_due | brl }}</b></span
-                        >
+                        Fatura atual<b>{{ c.current_invoice_due | brl }}</b>
                     </div>
                 </button>
             }
         </div>
 
         @if (card(); as c) {
-            <section class="panel reveal">
-                <g-meter label="Limite usado" [value]="c.limit_cents - c.available" [max]="c.limit_cents" />
-                <div class="row between wrap" style="margin-top:.6rem;gap:.4rem .8rem">
-                    <p class="muted small" style="margin:0">
-                        Fecha dia {{ c.closing_day }} · vence dia {{ c.due_day }}
-                        @if (c.current_invoice_date && c.current_invoice_due > 0) {
-                            · fatura {{ c.current_invoice_date | dmy: true }} <b [class]="'inv-' + status(c).tone">{{ status(c).text }}</b>
-                        }
-                    </p>
-                    <a class="btn ghost sm flush" routerLink="/ajustes" [queryParams]="{ cartao: c.id }"
-                        ><g-icon name="edit" [size]="16" />Editar cartão</a
-                    >
-                </div>
-            </section>
+            <!-- limite numa linha; dias e valores que quase não mudam ficam a um toque -->
+            <details class="panel fold cc-limit reveal">
+                <summary>
+                    <span class="grow">Limite disponível</span>
+                    <b [class.neg]="c.available < 0">{{ c.available | brl }}</b>
+                    <g-icon name="expand_more" class="chev" />
+                    <span class="meter" [attr.data-state]="c.available < 0 ? 'over' : 'ok'"
+                        ><span class="fill" [style.width.%]="Math.min(100, 100 - (c.available / (c.limit_cents || 1)) * 100)"></span
+                    ></span>
+                </summary>
+                <dl class="kv">
+                    <div>
+                        <dt>Limite total</dt>
+                        <dd>{{ c.limit_cents | brl }}</dd>
+                    </div>
+                    <div>
+                        <dt>Usado</dt>
+                        <dd>{{ c.limit_cents - c.available | brl }}</dd>
+                    </div>
+                    <div>
+                        <dt>Fecha todo dia</dt>
+                        <dd>{{ c.closing_day }}</dd>
+                    </div>
+                    <div>
+                        <dt>Vence todo dia</dt>
+                        <dd>{{ c.due_day }}</dd>
+                    </div>
+                </dl>
+                <a class="btn ghost sm flush" routerLink="/ajustes" [queryParams]="{ cartao: c.id }"
+                    ><g-icon name="edit" [size]="16" />Editar cartão</a
+                >
+            </details>
 
             <div class="inv-strip reveal" role="tablist" aria-label="Faturas">
                 @for (i of invoices(); track i.invoice_date) {
@@ -91,64 +103,55 @@ type Inv = Invoice & { due: number; running_due: number };
                         [attr.aria-selected]="i.invoice_date === sel()?.invoice_date"
                         (click)="inv.set(i.invoice_date)"
                     >
-                        <span
-                            ><i
-                                class="status-dot"
-                                [class.paid]="i.is_paid"
-                                [class.late]="!i.is_paid && i.invoice_date < hoje"
-                                [class.open]="!i.is_paid && i.invoice_date >= hoje"
-                            ></i
-                            >{{ short(i.invoice_date) }}</span
-                        >
-                        <b [class.neg]="!i.is_paid && i.total > 0">{{ 0 - i.total | brl }}</b>
+                        <i
+                            class="status-dot"
+                            [class.paid]="i.is_paid"
+                            [class.late]="!i.is_paid && i.invoice_date < hoje"
+                            [class.open]="!i.is_paid && i.invoice_date >= hoje"
+                        ></i
+                        >{{ short(i.invoice_date) }}
                     </button>
                 }
             </div>
 
             @if (sel(); as i) {
                 <section class="panel reveal">
-                    <div class="panel-head">
-                        <div>
-                            <h2>Fatura de {{ long(i.invoice_date) }}</h2>
-                            <p class="muted small" style="margin:.15rem 0 0">
-                                fechou {{ closing(i) | dmy: true }} · vence {{ i.invoice_date | dmy }} ·
-                                <span [class.pos]="i.is_paid" [class.neg]="!i.is_paid && i.invoice_date < hoje">{{
-                                    i.is_paid ? 'paga' : i.invoice_date < hoje ? 'vencida' : 'em aberto'
-                                }}</span>
-                            </p>
-                        </div>
-                        <div style="text-align:right">
-                            <div
-                                class="big"
-                                style="font-size:1.5rem;font-weight:750;white-space:nowrap"
-                                [class.neg]="!i.is_paid && i.total > 0"
-                            >
-                                {{ 0 - i.total | brl }}
-                            </div>
-                            @if (i.due !== i.total) {
-                                <span class="muted small"
-                                    >a pagar <b class="neg">{{ 0 - i.due | brl }}</b></span
-                                >
-                            }
-                        </div>
-                    </div>
+                    <h2>Fatura de {{ long(i.invoice_date) }}</h2>
+                    @let st = situation(i);
+                    <div class="inv-total" [class.neg]="st.tone === 'late'">{{ (i.is_paid ? i.total : i.due) | brl }}</div>
+                    <p class="muted small inv-when">
+                        <span [class]="'inv-' + st.tone">{{ st.text }}</span
+                        >{{ st.tone === 'open' || st.tone === 'paid' ? ' · vencimento ' : ', ' }}{{ i.invoice_date | dmy: true }}
+                    </p>
 
-                    <div class="inv-break">
-                        <div>
-                            <span>{{ carry(i) < 0 ? 'Crédito anterior' : 'Saldo anterior' }}</span
-                            ><b [class.pos]="carry(i) < 0">{{ 0 - carry(i) | brl }}</b>
-                        </div>
-                        <div>
-                            <span>Gastos do mês</span><b>{{ 0 - i.total | brl }}</b>
-                        </div>
-                        <div>
-                            <span>Pagamentos</span><b [class.pos]="i.paid > 0">{{ i.paid | brl }}</b>
-                        </div>
-                        <div>
-                            <span>{{ i.is_paid ? 'Fatura' : 'Falta pagar' }}</span
-                            ><b [class.neg]="i.due > 0">{{ i.is_paid ? 'paga' : (0 - i.due | brl) }}</b>
-                        </div>
-                    </div>
+                    <!-- só quando o valor não é a soma das compras: sobrou da anterior ou já teve pagamento -->
+                    @if (carry(i) || i.paid) {
+                        <details class="more">
+                            <summary>Como chegou nesse valor<g-icon name="expand_more" [size]="18" class="chev" /></summary>
+                            <dl class="kv">
+                                @if (carry(i)) {
+                                    <div>
+                                        <dt>{{ carry(i) < 0 ? 'Crédito anterior' : 'Saldo anterior' }}</dt>
+                                        <dd [class.pos]="carry(i) < 0">{{ carry(i) | brl }}</dd>
+                                    </div>
+                                }
+                                <div>
+                                    <dt>Compras do mês</dt>
+                                    <dd>{{ i.total | brl }}</dd>
+                                </div>
+                                @if (i.paid) {
+                                    <div>
+                                        <dt>Pagamentos</dt>
+                                        <dd class="pos">{{ 0 - i.paid | brl }}</dd>
+                                    </div>
+                                }
+                                <div>
+                                    <dt>Falta pagar</dt>
+                                    <dd>{{ i.due | brl }}</dd>
+                                </div>
+                            </dl>
+                        </details>
+                    }
 
                     @if (i.due > 0) {
                         <button type="button" class="btn lime pay-cta" (click)="pay(i)">
@@ -175,8 +178,10 @@ type Inv = Invoice & { due: number; running_due: number };
                     <!-- compras agrupadas por dia, lista corrida como em Lançamentos (Organizze) -->
                     @for (g of txDays(); track g.date) {
                         <div class="day">
-                            <span>{{ g.label }}</span
-                            ><span class="num">{{ g.sum | brl }}</span>
+                            <span>{{ g.label }}</span>
+                            @if (g.items.length > 1) {
+                                <span class="num">{{ g.sum | brl }}</span>
+                            }
                         </div>
                         <div class="list" [class.loading]="loadingTx()">
                             @for (t of g.items; track t.id) {
@@ -195,7 +200,7 @@ type Inv = Invoice & { due: number; running_due: number };
                                             {{ store.catById().get(t.category_id ?? '')?.name ?? 'Sem categoria' }}
                                         </div>
                                     </div>
-                                    <span class="amt" [class.pos]="t.amount > 0" [class.neg]="t.amount < 0">{{ t.amount | brl }}</span>
+                                    <span class="amt" [class.pos]="t.amount > 0">{{ t.amount | brl }}</span>
                                 </div>
                             }
                         </div>
@@ -219,7 +224,7 @@ export class Cards {
     router = inject(Router);
     c = input<string>(); // ?c=<card id>
     hoje = today();
-    status = (c: Card) => invoiceStatus(c.current_invoice_date, c.closing_day, c.due_day, this.hoje);
+    Math = Math;
     cards = computed(() => this.store.cards().filter((x) => !x.archived));
     card = computed(() => this.cards().find((x) => x.id === this.c()) ?? this.cards()[0]);
     private cardId = computed(() => this.card()?.id);
@@ -255,9 +260,9 @@ export class Cards {
     /** dívida (+) ou crédito (−) que veio das faturas anteriores: running_due = anterior + gastos − pagamentos */
     carry = (i: Inv) => i.running_due - i.total + i.paid;
     loadingTx = signal(true);
-    closing = (i: Inv) => {
-        const c = this.card();
-        return c ? invoiceClosing(i.invoice_date, c.closing_day, c.due_day) : '';
+    situation = (i: Inv) => {
+        const c = this.card()!;
+        return i.is_paid ? { text: 'paga', tone: 'paid' } : invoiceStatus(i.invoice_date, c.closing_day, c.due_day, this.hoje);
     };
     short = (d: string) => monthLabel(d, true).replace('.', '') + '/' + d.slice(2, 4);
     long = (d: string) => monthLabel(d);

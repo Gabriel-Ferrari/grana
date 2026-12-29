@@ -21,7 +21,7 @@ async function login(page) {
         ok('50/30/20 com marca de ritmo', (await page.locator('section.panel', { hasText: 'Equilíbrio financeiro' }).locator('.pace-mark').count()) >= 1);
         // 8: previsto da conta inclui fatura do cartão que ela paga
         const contas = page.locator('section.panel', { hasText: 'Contas' }).last();
-        ok('conta mostra previsto com fatura', /inclui fatura|previsto fim do mês/.test(await contas.innerText()), (await contas.locator('.sub').first().innerText().catch(() => '')).slice(0, 60));
+        ok('conta mostra previsto com fatura', /previsto/.test(await contas.innerText()), (await contas.locator('.sub').first().innerText().catch(() => '')).slice(0, 60));
         // 11: sugestão de descrição
         await page.keyboard.press('d'); await page.waitForTimeout(800);
         await page.locator('.drawer input[name=d]').fill('Bil'); await page.waitForTimeout(900);

@@ -246,7 +246,7 @@ export class RankBars {
         <div class="legend">
             <span><i class="key cur"></i>Este mês</span>
             <span><i class="key proj"></i>Previsão</span>
-            <span><i class="key avg"></i>Normal (3 meses)</span>
+            <span><i class="key avg"></i>Normal</span>
         </div>
         <div class="chart-box" style="height:220px"><canvas #cv role="img" [attr.aria-label]="label()"></canvas></div>
     `,
@@ -529,10 +529,7 @@ export class Flow {
     template: `
         <div class="meter-head">
             <span class="label">{{ label() }}</span>
-            <span
-                ><b>{{ value() | brl }}</b
-                ><span class="muted">&nbsp;de {{ max() | brl }}</span></span
-            >
+            <b [class.neg]="state() === 'over'">{{ max() >= value() ? 'sobram' : 'passou' }} {{ Math.abs(max() - value()) | brl }}</b>
         </div>
         <div
             class="meter"
@@ -548,11 +545,11 @@ export class Flow {
             }
         </div>
         <div class="meter-foot">
-            <span class="state" [attr.data-state]="state()">
-                <g-icon [name]="state() === 'ok' ? 'check_circle' : state() === 'over' ? 'error' : 'warning'" [size]="15" [fill]="true" />
-                {{ state() === 'over' ? 'Estourou' : state() === 'warn' ? 'Acima do ritmo' : 'No ritmo' }}
-            </span>
-            <span class="muted">{{ max() - value() >= 0 ? 'sobram' : 'passou' }} {{ Math.abs(max() - value()) | brl }}</span>
+            <span class="muted">{{ value() | brl }} de {{ max() | brl }}</span>
+            <!-- no ritmo é o esperado e o estouro já está dito em cima -->
+            @if (state() === 'warn') {
+                <span class="state" data-state="warn"><g-icon name="warning" [size]="15" [fill]="true" />Acima do ritmo</span>
+            }
         </div>
     `,
 })
@@ -689,7 +686,7 @@ export class Donut {
         return [...top, { id: '__other', name: 'Outras', value: rest, icon: 'more_horiz' } as RankItem];
     });
     total = computed(() => this.slices().reduce((s, i) => s + i.value, 0));
-    totalText = computed(() => money(this.total()));
+    totalText = computed(() => money(this.total(), false));
     /** fatia tocada no celular (índice), -1 = nenhuma */
     sel = signal(-1);
     picked = computed(() => {
@@ -729,7 +726,7 @@ export class Donut {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                cutout: '64%',
+                cutout: '70%',
                 animation: { duration: 300, easing: 'easeOutQuart' },
                 onClick: (_e: unknown, els: { index: number }[]) => {
                     const i = els[0]?.index ?? -1;
