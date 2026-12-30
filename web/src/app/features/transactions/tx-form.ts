@@ -701,14 +701,16 @@ export class TxForm implements OnInit {
         if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) this.descHints.set([]);
     }
     private async loadDescHints(desc: string) {
-        if (this.draft().id || desc.length < 2) return this.descHints.set([]);
-        const pr = suggestPrefs();
+        if (desc.length < 2) return this.descHints.set([]);
+        const pr = suggestPrefs(),
+            id = this.draft().id;
         let q = sb
             .from('transactions')
             .select('description, category_id')
             .ilike('description', '%' + desc.replace(/[%_\\]/g, '\\$&') + '%')
             .is('transfer_id', null)
             .is('pays_card_id', null);
+        if (id) q = q.neq('id', id); // a descrição que ele já tem não é sugestão
         if (pr.months) q = q.gte('date', addMonths(today(), -pr.months));
         if (pr.sameOrigin) {
             const o = this.origin();

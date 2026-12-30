@@ -304,7 +304,7 @@ type Row = Record<string, any>;
                 <g-icon name="expand_more" class="chev" />
             </summary>
             <p class="muted small" style="margin:0 0 .8rem">
-                Ao digitar a descrição de um lançamento novo, o grana sugere as que você já usou (e a categoria delas).
+                Ao digitar a descrição de um lançamento, novo ou em revisão, o grana sugere as que você já usou (e a categoria delas).
             </p>
             <div class="row wrap end">
                 <label style="min-width:200px"
